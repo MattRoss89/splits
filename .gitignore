@@ -1,0 +1,4 @@
+public/js/firebase-config.js
+.firebase/
+node_modules/
+*.log

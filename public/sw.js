@@ -1,0 +1,25 @@
+// Offline shell: app files come from the network when online (so updates show at once) and from the cache when offline.
+// intervals.icu, Firebase and Google calls are never cached here.
+const CACHE = 'splits-v1';
+const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/plan.js', 'js/checks.js',
+  'js/intervals.js', 'js/firebase.js', 'js/store.js', 'icons/icon-192.png', 'icons/icon-512.png'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET') return;
+  const own = u.origin === location.origin && !u.pathname.startsWith('/__/');
+  const fonts = /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname);
+  if (!own && !fonts) return;
+  e.respondWith(
+    fetch(e.request).then(r => {
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+      return r;
+    }).catch(() => caches.match(e.request).then(r => r || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())))
+  );
+});

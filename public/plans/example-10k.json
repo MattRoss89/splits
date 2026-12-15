@@ -1,0 +1,377 @@
+{
+  "name": "10K in 8 weeks (example)",
+  "start": "2027-01-04",
+  "races": [
+    {
+      "name": "Example 10K",
+      "date": "2027-02-28",
+      "distanceKm": 10,
+      "goal": "45:00"
+    }
+  ],
+  "weeks": [
+    {
+      "n": 1,
+      "phase": "Base",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "4 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 4,
+            "dist": 1000,
+            "pace": "4:21",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 17 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 17,
+            "pace": "4:44"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 11 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "phase": "Base",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "5 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 5,
+            "dist": 1000,
+            "pace": "4:20",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 19 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 19,
+            "pace": "4:43"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 12 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "phase": "Base",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "5 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 5,
+            "dist": 1000,
+            "pace": "4:19",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 21 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 21,
+            "pace": "4:42"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 13 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "phase": "Build",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "6 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 6,
+            "dist": 1000,
+            "pace": "4:18",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 23 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 23,
+            "pace": "4:41"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 14 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 5,
+      "phase": "Build",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "6 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 6,
+            "dist": 1000,
+            "pace": "4:17",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 25 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 25,
+            "pace": "4:40"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 15 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 6,
+      "phase": "Build",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "7 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 7,
+            "dist": 1000,
+            "pace": "4:16",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 27 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 27,
+            "pace": "4:39"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 16 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 7,
+      "phase": "Build",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Mon",
+          "kind": "strength",
+          "title": "Strength · 3 sets",
+          "details": "Goblet squat, push-up, one-arm row, plank"
+        },
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "7 × 1 km at {p}, 90 s jog",
+          "check": {
+            "type": "reps",
+            "n": 7,
+            "dist": 1000,
+            "pace": "4:15",
+            "rest": "90 s jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 40 min + 6 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sat",
+          "kind": "run",
+          "title": "Tempo 29 min at {p}",
+          "check": {
+            "type": "tempo",
+            "min": 29,
+            "pace": "4:38"
+          }
+        },
+        {
+          "day": "Sun",
+          "kind": "run",
+          "title": "Long easy run 17 km",
+          "check": "long"
+        }
+      ]
+    },
+    {
+      "n": 8,
+      "phase": "Race week",
+      "focus": "",
+      "sessions": [
+        {
+          "day": "Tue",
+          "kind": "run",
+          "title": "3 × 1 km at {p}, 2 min jog",
+          "check": {
+            "type": "reps",
+            "n": 3,
+            "dist": 1000,
+            "pace": "4:30",
+            "rest": "2 min jog"
+          }
+        },
+        {
+          "day": "Thu",
+          "kind": "run",
+          "title": "Easy run 25 min + 4 strides",
+          "check": "easy"
+        },
+        {
+          "day": "Sun",
+          "kind": "race",
+          "title": "Example 10K: goal 45:00",
+          "check": {
+            "type": "race",
+            "dist": 10000
+          }
+        }
+      ]
+    }
+  ]
+}

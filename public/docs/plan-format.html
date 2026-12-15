@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Splits plan format</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:24px 18px;color:#16191D;background:#F2F3EF}
+code,pre{font:13px/1.5 ui-monospace,Consolas,monospace;background:#fff;border:1px solid #D6D8D2;border-radius:6px}
+code{padding:1px 4px}pre{padding:12px;overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+td,th{border-top:1px solid #D6D8D2;padding:6px 8px 6px 0;text-align:left;vertical-align:top}h1,h2{font-family:Georgia,serif}</style></head>
+<body>
+<h1>Uploading a training plan</h1>
+<p>Splits accepts a plan as a <b>CSV</b> file (easy to write in Excel or Google Sheets) or a <b>JSON</b> file. Download the
+<a href="../plans/template.csv">CSV template</a> or the <a href="../plans/example-10k.json">JSON example</a> to start from.</p>
+
+<h2>Dates</h2>
+<p>Give each session either a <code>week</code> number and a <code>day</code> (Mon–Sun), or an exact <code>date</code> (YYYY-MM-DD).
+Plans by week number start on the Monday you choose when you upload.</p>
+
+<h2>CSV columns</h2>
+<table>
+<tr><th>Column</th><th>What it holds</th></tr>
+<tr><td><code>week</code>, <code>day</code></td><td>Week number and Mon–Sun. Or use <code>date</code> instead.</td></tr>
+<tr><td><code>kind</code></td><td><code>run</code>, <code>strength</code>, <code>hybrid</code>, <code>rest</code> or <code>race</code></td></tr>
+<tr><td><code>title</code></td><td>What the athlete sees. Write <code>{p}</code> where the target pace should appear.</td></tr>
+<tr><td><code>check</code></td><td>How the run is checked: <code>easy</code>, <code>long</code>, <code>reps</code>, <code>tempo</code>, <code>tt</code>, <code>race</code>, or blank</td></tr>
+<tr><td><code>reps</code>, <code>distance_m</code>, <code>pace</code>, <code>rest</code></td><td>For <code>reps</code>: number of reps, rep length in metres, target pace per km (<code>4:05</code>) and the recovery (<code>90 s jog</code>)</td></tr>
+<tr><td><code>minutes</code>, <code>pace</code>, <code>blocks</code></td><td>For <code>tempo</code>: total minutes at pace, pace per km, and how many blocks</td></tr>
+<tr><td><code>distance_m</code></td><td>For <code>tt</code> and <code>race</code>: the distance in metres</td></tr>
+<tr><td><code>details</code>, <code>phase</code>, <code>focus</code></td><td>Optional notes for the session, and a name and focus line for its week</td></tr>
+</table>
+
+<h2>How runs are checked</h2>
+<ul>
+<li><b>easy / long</b>: the run's average heart rate must stay under the athlete's easy-run cap.</li>
+<li><b>reps</b>: laps close to the rep distance are compared with the target pace. Athletes should press lap at the start and end of each rep.</li>
+<li><b>tempo</b>: minutes run at or near the target pace.</li>
+<li><b>tt / race</b>: the time and kilometre splits are recorded.</li>
+</ul>
+<p>If a reps or tempo session misses its target, the next session of the same kind holds that pace instead of getting faster.</p>
+
+<h2>JSON</h2>
+<pre>{
+  "name": "10K in 8 weeks",
+  "start": "2027-01-04",
+  "easyCap": 155,
+  "races": [{ "name": "City 10K", "date": "2027-02-28", "distanceKm": 10, "goal": "45:00" }],
+  "weeks": [
+    { "n": 1, "phase": "Base", "focus": "Settle in.", "sessions": [
+      { "day": "Tue", "kind": "run", "title": "6 × 800 m at {p}, 75 s jog",
+        "check": { "type": "reps", "n": 6, "dist": 800, "pace": "4:05", "rest": "75 s jog" } },
+      { "day": "Thu", "kind": "run", "title": "Easy run 40 min", "check": "easy" },
+      { "day": "Sat", "kind": "run", "title": "Tempo 20 min at {p}",
+        "check": { "type": "tempo", "min": 20, "pace": "4:25" } },
+      { "day": "Sun", "kind": "run", "title": "Long run 12 km", "check": "long" }
+    ] }
+  ]
+}</pre>
+<p><code>easyCap</code> is optional and sets the athlete's easy-run heart rate cap. Any plan in Splits can be downloaded from Settings in this format, edited and uploaded again.</p>
+</body></html>

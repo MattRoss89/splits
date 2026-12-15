@@ -1,0 +1,12 @@
+week,day,kind,title,check,reps,distance_m,pace,minutes,blocks,rest,details,phase,focus
+1,Mon,strength,Strength A · 3 sets,,,,,,,,"Goblet squat, push-up, row, plank",Base,Settle in and keep easy runs easy.
+1,Tue,run,6 × 800 m at {p},reps,6,800,4:05,,,75 s jog,"Warm up 15 min, cool down 10 min",,
+1,Wed,rest,Rest,,,,,,,,,,
+1,Thu,run,Easy run 40 min + 6 strides,easy,,,,,,,,,
+1,Fri,rest,Rest,,,,,,,,,,
+1,Sat,run,Tempo 20 min at {p},tempo,,,4:25,20,1,,,,
+1,Sun,run,Long easy run 12 km,long,,,,,,,,,
+2,Tue,run,5 × 1 km at {p},reps,5,1000,4:05,,,90 s jog,,Build,
+2,Thu,run,Easy run 45 min,easy,,,,,,,,,
+2,Sat,run,2 × 12 min at {p},tempo,,,4:22,24,2,,,,
+2,Sun,race,Parkrun time trial,tt,,5000,,,,,,,

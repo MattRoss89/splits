@@ -1,0 +1,149 @@
+// Checks each session against what was recorded, and turns sessions into watch workouts.
+import { pace, fmtTime, median, todayYmd } from './util.js';
+
+export function kindMatch(kind, type) {
+  type = type || '';
+  if (kind === 'run') return /Run/i.test(type);
+  if (kind === 'race') return !/Walk|Yoga|Hike|Mobility/i.test(type);
+  if (kind === 'strength') return /Weight|Strength|Workout|Crossfit|HIIT/i.test(type);
+  if (kind === 'hybrid') return !/Walk|Yoga|Mobility/i.test(type);
+  return false;
+}
+
+const isKey = s => s.check && (s.check.pace || s.check.type === 'tt' || s.check.type === 'race');
+
+export function workLaps(laps, c, tp) {
+  const L = (laps || []).filter(l => l.distanceM > 50 && l.paceSecPerKm);
+  if (c.type === 'reps') {
+    let w = L.filter(l => Math.abs(l.distanceM - c.dist) <= c.dist * 0.12 && l.paceSecPerKm < tp + 25);
+    if (w.length < 2 && c.dist > 1000) { // auto-laps can split long reps: join back-to-back fast laps
+      const g = []; let cur = null;
+      for (const l of L) {
+        if (l.paceSecPerKm < tp + 75 && l.distanceM >= 150) { cur = cur || { d: 0, t: 0, h: 0 }; cur.d += l.distanceM; cur.t += l.durationSec; cur.h += (l.avgHR || 0) * l.durationSec; }
+        else if (cur) { g.push(cur); cur = null; }
+      }
+      if (cur) g.push(cur);
+      w = g.filter(x => Math.abs(x.d - c.dist) <= c.dist * 0.25).map(x => ({ distanceM: x.d, durationSec: x.t, paceSecPerKm: Math.round(x.t / x.d * 1000), avgHR: Math.round(x.h / x.t) }));
+    }
+    return w;
+  }
+  return L.filter(l => l.paceSecPerKm < tp + 15);
+}
+
+export const actLabel = a => {
+  const t = /Run/i.test(a.type) ? 'Run' : /Weight/i.test(a.type) ? 'Strength' : /Ride/i.test(a.type) ? 'Ride' : /Walk/i.test(a.type) ? 'Walk' : (a.type || 'Activity');
+  const bits = a.distanceKm ? `${a.distanceKm} km${a.paceSecPerKm && /Run/i.test(a.type) ? ' at ' + pace(a.paceSecPerKm) + ' /km' : ''}` : a.durationSec ? Math.round(a.durationSec / 60) + ' min' : '';
+  return t + (bits ? ' ' + bits : '');
+};
+
+// sessions: plan sessions with their current date; data: { acts, laps, cap }
+// Returns { results: id -> { status, line, act, pending }, targets: id -> { pace, why } }
+export function runChecks(sessions, data, today = todayYmd()) {
+  const { acts = [], laps = {}, cap = 150 } = data;
+  const results = {}, targets = {};
+  const actsFor = s => acts.filter(a => a.date === s.date && kindMatch(s.kind, a.type));
+  const last = {};
+  const sorted = [...sessions].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  for (const s of sorted) {
+    const c = s.check;
+    if (c && c.pace) {
+      const prev = last[c.cat];
+      let p = c.pace, why = '';
+      if (prev && prev.missed && p < prev.pace && !/race pace/i.test(s.title)) { p = prev.pace; why = `Held at ${pace(p)}: the last ${c.cat === 'int' ? 'interval' : 'tempo'} session missed its target.`; }
+      targets[s.id] = { pace: p, why };
+    }
+    results[s.id] = check(s);
+    if (c && c.pace && results[s.id].status !== 'none' && !results[s.id].pending) last[c.cat] = { pace: targets[s.id].pace, missed: results[s.id].status === 'miss' };
+  }
+  return { results, targets, actsFor };
+
+  function check(s) {
+    if (s.kind === 'rest' || s.date > today) return { status: 'none' };
+    const parts = actsFor(s).sort((x, y) => (x.start || '').localeCompare(y.start || ''));
+    if (!parts.length) return { status: 'none' };
+    const a = [...parts].sort((x, y) => (y.distanceKm || y.durationSec || 0) - (x.distanceKm || x.durationSec || 0))[0];
+    const base = { act: a.id };
+    const c = s.check;
+    if (!c || (s.kind !== 'run' && s.kind !== 'race')) return { ...base, status: 'done', line: actLabel(a) };
+    if (c.type === 'easy' || c.type === 'long') {
+      if (a.avgHR == null) return { ...base, status: 'done', line: actLabel(a) };
+      const over = a.avgHR - cap;
+      return over <= 0 ? { ...base, status: 'hit', line: `${actLabel(a)} · avg ${a.avgHR} bpm, easy ✓` }
+        : { ...base, status: over <= 5 ? 'close' : 'miss', line: `${actLabel(a)} · avg ${a.avgHR} bpm, ${over} over the ${cap} cap` };
+    }
+    if (c.type === 'tt' || c.type === 'race') {
+      const t = a.paceSecPerKm && a.distanceKm ? a.paceSecPerKm * a.distanceKm : a.durationSec;
+      let line = `${a.distanceKm} km in ${t ? fmtTime(t) : '–'} (${pace(a.paceSecPerKm)} /km)`;
+      const L = (laps[a.id] || []).filter(l => l.distanceM >= 900 && l.paceSecPerKm);
+      if (L.length >= 3) {
+        const ps = L.map(l => l.paceSecPerKm), fade = ps[ps.length - 1] - ps[0];
+        line += ` · km splits ${ps.map(pace).join(', ')}` + (fade > 10 ? ` · faded ${fade} s/km: start slower next time` : '');
+      }
+      return { ...base, status: 'done', line };
+    }
+    const tp = (targets[s.id] || {}).pace || c.pace;
+    const lbl = parts.length > 1 ? `Run in ${parts.length} parts, ${parts.map(p => p.distanceKm + ' km').join(' + ')}` : actLabel(a);
+    if (parts.some(p => !laps[p.id])) return { ...base, status: 'done', line: `${lbl} · loading laps…`, pending: true };
+    const w = workLaps(parts.flatMap(p => laps[p.id]), c, tp);
+    if (!w.length) return { ...base, status: 'done', line: `${lbl} · no laps near ${pace(tp)} /km found. Press lap at the start and end of each rep.` };
+    const avg = w.reduce((x, l) => x + l.paceSecPerKm * l.distanceM, 0) / w.reduce((x, l) => x + l.distanceM, 0);
+    const hrT = w.reduce((x, l) => x + l.durationSec, 0);
+    const avgHR = hrT ? Math.round(w.reduce((x, l) => x + (l.avgHR || 0) * l.durationSec, 0) / hrT) : null;
+    if (c.type === 'reps') {
+      const on = w.filter(l => l.paceSecPerKm <= tp + 3).length;
+      const status = w.length >= c.n && on >= c.n - 1 ? 'hit' : (w.length >= c.n - 1 && avg <= tp + 5 ? 'close' : 'miss');
+      return { ...base, status, line: `${w.length} of ${c.n} reps, ${on} on target · avg ${pace(avg)} /km (target ${pace(tp)}) · ${w.map(l => pace(l.paceSecPerKm)).join(', ')}` };
+    }
+    const mins = hrT / 60;
+    const status = mins >= c.min * 0.9 && avg <= tp + 3 ? 'hit' : (mins >= c.min * 0.75 && avg <= tp + 8 ? 'close' : 'miss');
+    return { ...base, status, line: `${Math.round(mins)} of ${c.min} min at ${pace(avg)} /km (target ${pace(tp)})${avgHR ? ', avg ' + avgHR + ' bpm' : ''}` };
+  }
+}
+
+export const needsLaps = s => isKey(s);
+
+export function readiness(wellness, today = todayYmd()) {
+  if (!wellness || !wellness.length) return null;
+  const d = wellness.find(x => x.date === today);
+  if (!d) return null;
+  const base = median(wellness.filter(x => x.date < today && x.restingHR).slice(-14).map(x => x.restingHR));
+  const flags = [];
+  if (d.restingHR && base && d.restingHR - base >= 5) flags.push(`resting HR ${d.restingHR}, ${d.restingHR - base} above your usual ${base}`);
+  if (d.sleepHours != null && d.sleepHours < 6.5) flags.push(`only ${d.sleepHours} h sleep`);
+  return { flags, rhr: d.restingHR, base, sleep: d.sleepHours, hrv: d.hrv };
+}
+
+// ---------- watch workouts (intervals.icu workout text) ----------
+const distTxt = m => m >= 1000 ? `${+(m / 1000).toFixed(1)}km` : `${m}mtr`;
+const durTxt = n => n % 60 ? `${n}s` : `${n / 60}m`;
+const secs = t => { const m = String(t || '').match(/(\d+)\s*(s|min)/); return m ? (m[2] === 's' ? +m[1] : +m[1] * 60) : 90; };
+const paceRange = p => `${pace(p - 3)}/km-${pace(p + 3)}/km Pace`;
+
+export function sessionText(s, targets) {
+  const tp = targets[s.id];
+  return s.title.replace('{p}', tp ? pace(tp.pace) + ' /km' : s.check && s.check.pace ? pace(s.check.pace) + ' /km' : 'target pace');
+}
+
+export function workoutFor(s, targets, { cap, maxHR }) {
+  if (s.kind === 'rest') return null;
+  const name = sessionText(s, targets);
+  const hi = maxHR ? Math.min(85, Math.round(cap / maxHR * 100)) : 75;
+  const EASY = `60-${hi}% HR`, REC = `55-${hi - 5}% HR intensity=recovery`;
+  if (s.kind === 'strength') return { id: s.id, date: s.date, type: 'WeightTraining', name, description: [name, s.details].filter(Boolean).join('\n\n') };
+  if (s.kind === 'hybrid') return { id: s.id, date: s.date, type: 'Workout', name, description: [name, s.details].filter(Boolean).join('\n\n') };
+  const c = s.check, tp = targets[s.id];
+  const strides = (s.title.match(/(\d+) (?:× 20 s )?strides/) || [])[1];
+  const tail = strides ? `\n\nStrides ${strides}x\n- Stride 20s 90-100% HR intensity=active\n- Recovery 60s ${REC}` : '';
+  let d;
+  if (c && c.type === 'reps') d = `Warmup\n- 15m ${EASY}\n\nMain Set ${c.n}x\n- Rep ${distTxt(c.dist)} ${paceRange(tp.pace)} intensity=active\n- Recovery ${durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- 10m ${EASY}`;
+  else if (c && c.type === 'tempo') {
+    const b = c.blocks || 1, each = Math.round(c.min / b);
+    d = b > 1 ? `Warmup\n- 15m ${EASY}\n\nMain Set ${b}x\n- Tempo ${each}m ${paceRange(tp.pace)} intensity=active\n- Recovery 3m ${REC}\n\nCooldown\n- 10m ${EASY}`
+      : `Warmup\n- 15m ${EASY}\n\n- Tempo ${c.min}m ${paceRange(tp.pace)} intensity=active\n\nCooldown\n- 10m ${EASY}`;
+  } else if (c && (c.type === 'easy' || c.type === 'long')) {
+    const km = (s.title.match(/(\d+(?:\.\d+)?) km/) || [])[1], min = (s.title.match(/(\d+) min/) || [])[1];
+    d = `- ${km ? km + 'km' : (min || 40) + 'm'} ${EASY}${tail}`;
+  } else if (c && c.type === 'tt') d = `Warmup\n- 15m ${EASY}\n\n- ${distTxt(c.dist || 5000)} all out, even pace\n\nCooldown\n- 10m ${EASY}`;
+  else d = [name, s.details].filter(Boolean).join('\n\n');
+  return { id: s.id, date: s.date, type: 'Run', name, description: d };
+}
