@@ -23,6 +23,12 @@ function normDay(d) {
   return i < 0 ? null : DAYS[i];
 }
 
+export function normLeg(v) {
+  const m = String(v ?? '').trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minutes|km)?$/);
+  if (!m || !+m[1]) return null;
+  return (m[2] || 'min').startsWith('k') ? `${+m[1]}km` : `${Math.round(+m[1])}m`;
+}
+
 function normCheck(c, errs, where) {
   if (!c) return null;
   if (typeof c === 'string') c = { type: c };
@@ -48,6 +54,8 @@ function normCheck(c, errs, where) {
     out.km = +c.km; out.fast = +c.fast; out.pace = parsePace(c.pace); out.blocks = +c.blocks || 1; out.gap = c.gap != null ? +c.gap : 1; out.after = +c.after || 0;
     if (!out.km || !out.fast || !out.pace) { errs.push(`${where}: a long run with a fast section needs km, fast (km) and pace`); return null; }
   }
+  // optional warm-up / cool-down for the watch: "15m", "20 min", "4km", "4.5 km"
+  for (const k of ['wu', 'cd']) { const v = normLeg(c[k]); if (v) out[k] = v; }
   out.cat = type === 'reps' ? (c.cat || 'int') : type === 'tempo' ? 'tempo' : undefined;
   if (out.cat === undefined) delete out.cat;
   return out;

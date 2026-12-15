@@ -164,3 +164,16 @@ test('hill reps by effort pick the hardest laps; long runs with a fast finish ar
   assert.match(workoutFor(ss[1], r.targets, { cap: 150, maxHR: 199 }).description, /^- 15km .*\n\n- 5km 4:19\/km-4:25\/km Pace/);
   assert.match(workoutFor(ss[0], r.targets, { cap: 150, maxHR: 199 }).description, /Rep 3m 8\d-9\d% HR/);
 });
+
+test('a session can set its own warm-up and cool-down for the watch', async () => {
+  const { normLeg } = await import('../public/js/plan.js');
+  assert.equal(normLeg('20 min'), '20m'); assert.equal(normLeg('4.5 km'), '4.5km'); assert.equal(normLeg('15'), '15m'); assert.equal(normLeg('soon'), null);
+  const plan = normalisePlan({ name: 't', start: '2027-01-04', weeks: [{ n: 1, sessions: [
+    { day: 'Sat', title: 'Tempo 25 min at {p}', check: { type: 'tempo', min: 25, pace: '4:05', wu: '4 km', cd: '5km' } },
+    { day: 'Tue', title: '6 × 800 m at {p}', check: { type: 'reps', n: 6, dist: 800, pace: '3:50' } }] }] }).plan;
+  const ss = allSessions(plan);
+  const t = workoutFor(ss.find(s => s.check.type === 'tempo'), { [ss[1].id]: { pace: 245 }, [ss[0].id]: { pace: 230 } }, { cap: 150, maxHR: 199 }).description;
+  assert.match(t, /^Warmup\n- 4km /); assert.match(t, /Cooldown\n- 5km /);
+  const r = workoutFor(ss.find(s => s.check.type === 'reps'), { [ss[0].id]: { pace: 230 } }, { cap: 150, maxHR: 199 }).description;
+  assert.match(r, /^Warmup\n- 15m /); assert.match(r, /Cooldown\n- 10m /);
+});

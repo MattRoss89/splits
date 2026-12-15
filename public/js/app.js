@@ -1,5 +1,5 @@
 import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
-import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck } from './plan.js';
+import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
@@ -380,6 +380,7 @@ function startPlan() {
   p.version = PLAN_VERSION;
   S.store.save({ plan: p, profile, prog: { ...prog, checkins: D().prog.checkins || {} } });
   S.ob = null; S.view = 'today'; location.hash = '#/today';
+  syncWatchSoon();
   render(); refresh();
   toast('Plan started.');
 }
@@ -613,6 +614,7 @@ function viewSettings() {
 function savePlan(mutate) {
   const p = JSON.parse(JSON.stringify(D().plan));
   mutate(p);
+  syncWatchSoon();
   p.weeks = p.weeks.filter(w => w.sessions.length).sort((a, b) => a.n - b.n);
   p.races = (p.races || []).sort((a, b) => a.date < b.date ? -1 : 1);
   S.store.save({ plan: p });
@@ -658,6 +660,8 @@ function openEditor(id, newDate) {
     <div class="row2" data-for="reps tempo prog">${field('Pace per km', `<input name="pace" value="${c.pace ? pace(c.pace) : ''}" placeholder="4:05" inputmode="numeric">`, 'Leave blank for timed reps run by effort, like hill reps.')}<span data-for="reps">${field('Recovery', `<input name="rest" value="${esc(c.rest || '')}" placeholder="90 s jog">`)}</span><span data-for="tempo">${field('Minutes at pace', num('min', c.min || ''))}</span></div>
     <div data-for="tempo">${field('Blocks', num('blocks', c.blocks || 1, 'min="1" max="6"'), 'For example 2 for 2 × 15 min.')}</div>
     <div data-for="tt race">${field('Distance (m)', num('rdist', (c.type === 'tt' || c.type === 'race') ? c.dist || '' : ''))}</div>
+    <div class="row2" data-for="reps tempo tt">${field('Warm-up', `<input name="wu" value="${esc(legTxt(c.wu) || '')}" placeholder="15 min">`)}${field('Cool-down', `<input name="cd" value="${esc(legTxt(c.cd) || '')}" placeholder="10 min">`)}</div>
+    <p class="note" data-for="reps tempo tt">Minutes or kilometres, like “20 min” or “4 km”. Blank uses 15 min and 10 min.</p>
     ${field('Notes', `<textarea name="details" rows="2">${esc(raw.details || '')}</textarea>`)}
     <p class="err" hidden></p>
     <div class="actions">${!isNew ? '<button value="delete" class="btn danger" formnovalidate>Delete</button>' : ''}${!isNew && cur.date !== cur.date0 ? '<button value="reset" class="btn">Back to planned day</button>' : ''}<button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div>
@@ -678,7 +682,7 @@ function openEditor(id, newDate) {
   dlg.addEventListener('close', () => {
     const v = dlg.returnValue, f = Object.fromEntries(new FormData(form).entries());
     dlg.remove();
-    if (v === 'reset') { const m = { ...D().prog.moves }; delete m[id]; S.store.save({ prog: { ...D().prog, moves: m } }); render(); return toast('Moved back to its planned day.'); }
+    if (v === 'reset') { syncWatchSoon(); const m = { ...D().prog.moves }; delete m[id]; S.store.save({ prog: { ...D().prog, moves: m } }); render(); return toast('Moved back to its planned day.'); }
     if (v === 'delete') {
       if (!confirm('Delete this session from your plan?')) return;
       savePlan(p => { const hit = findSession(p, id); if (hit) hit.w.sessions.splice(hit.i, 1); p.races = (p.races || []).filter(r => r.sid !== id); });
@@ -698,7 +702,7 @@ function openEditor(id, newDate) {
       S.store.save({ prog });
     }
     render();
-    toast(`${isNew ? 'Session added' : 'Saved'}.${S.ic && f.date >= todayYmd() && f.date <= addDays(todayYmd(), 13) ? ' Resend to your watch to update it there.' : ''}`);
+    toast(`${isNew ? 'Session added' : 'Saved'}.`);
   });
   dlg.showModal();
 }
@@ -708,11 +712,18 @@ function validate(form) {
   const t = form.check.value;
   if (t === 'reps' && !(+form.n.value > 0 && (+form.dist.value > 0 || +form.sec.value > 0))) return 'Intervals need the number of reps and a rep distance or rep time.';
   if (t === 'reps' && +form.dist.value > 0 && !parsePace(form.pace.value)) return 'Reps by distance need a pace like 4:05. Timed reps can be by effort.';
+  for (const k of ['wu', 'cd']) if (['reps', 'tempo', 'tt'].includes(t) && form[k].value.trim() && !normLeg(form[k].value)) return 'Write the warm-up and cool-down like “20 min” or “4 km”.';
   if (t === 'prog' && !(+form.km.value > 0 && +form.fast.value > 0 && parsePace(form.pace.value))) return 'Give the total km, the fast km and a pace like 4:20.';
   if (t === 'tempo' && !(+form.min.value > 0 && parsePace(form.pace.value))) return 'A tempo needs the minutes at pace and a pace like 4:20.';
   return '';
 }
+const legTxt = v => !v ? '' : v.endsWith('km') ? v.replace('km', ' km') : v.replace(/m$/, ' min');
 function checkFrom(f) {
+  const c = checkBase(f);
+  if (c && ['reps', 'tempo', 'tt'].includes(c.type)) for (const k of ['wu', 'cd']) { const v = normLeg(f[k]); if (v) c[k] = v; }
+  return c;
+}
+function checkBase(f) {
   const t = f.check;
   if (!t) return null;
   if (t === 'reps') { const pc = parsePace(f.pace); return { type: 'reps', n: +f.n, ...(+f.dist > 0 ? { dist: +f.dist } : { sec: +f.sec }), ...(pc ? { pace: pc } : {}), rest: f.rest.trim() || '90 s jog', cat: 'int' }; }
@@ -811,18 +822,21 @@ function rebuildPlan() {
   const keepIds = new Set(allSessions(res.plan).map(s => s.id));
   const gone = allSessions(old).filter(s => !keepIds.has(s.id) || s.date >= ns).map(s => s.id);
   S.store.save({ plan: res.plan });
+  syncWatchSoon();
   forgetProgress(gone);
   render();
-  toast(`Re-planned from ${fmtDay(ns, { day: 'numeric', month: 'short' })}.${S.ic ? ' Send the next 14 days to your watch to update it.' : ''}`);
+  toast(`Re-planned from ${fmtDay(ns, { day: 'numeric', month: 'short' })}.`);
 }
 
 // ---------- actions ----------
-async function sendToWatch() {
+// After any change to the plan, quietly re-send the next 14 days so the watch matches (only when intervals.icu is connected)
+const syncWatchSoon = debounce(() => { if (S.ic) sendToWatch(true); }, 2500);
+async function sendToWatch(quiet = false) {
   const { ss, results, targets } = computed();
   const today = todayYmd(), end = addDays(today, 13);
   const p = D().profile || {};
   const list = ss.filter(s => s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap() })).filter(Boolean);
-  toast(`Sending ${list.length} sessions…`);
+  if (!quiet) toast(`Sending ${list.length} sessions…`);
   try {
     if (list.length) await S.ic.upsertWorkouts(list);
     // remove workouts Splits sent earlier that no longer match the plan (deleted, moved, swapped to rest)
@@ -831,8 +845,8 @@ async function sendToWatch() {
     for (const e of await S.ic.splitsWorkouts(today, end).catch(() => [])) {
       if (keep.get(e.id) !== e.date) { try { await S.ic.deleteEvent(e.eventId); removed++; } catch (err) {} }
     }
-    toast(`Sent ${list.length} session${list.length === 1 ? '' : 's'}${removed ? ` and removed ${removed} that ${removed === 1 ? 'is' : 'are'} no longer in your plan` : ''}. Your watch gets them at its next Garmin sync.`);
-  } catch (e) { toast('Couldn’t send: ' + e.message); }
+    toast(quiet ? 'Your watch is updated too (at its next Garmin sync).' : `Sent ${list.length} session${list.length === 1 ? '' : 's'}${removed ? ` and removed ${removed} that ${removed === 1 ? 'is' : 'are'} no longer in your plan` : ''}. Your watch gets them at its next Garmin sync.`);
+  } catch (e) { toast((quiet ? 'Couldn’t update your watch: ' : 'Couldn’t send: ') + e.message); }
 }
 
 function download(name, text, type = 'application/json') {
@@ -883,14 +897,14 @@ document.addEventListener('click', async e => {
       }
       render(); break;
     }
-    case 'swap': S.store.save({ prog: { ...D().prog, swaps: { ...D().prog.swaps, [id]: true } } }); render(); toast('Swapped to an easy run. Move the hard session to another day if you want to keep it.'); break;
-    case 'ease': {
+    case 'swap': syncWatchSoon(); S.store.save({ prog: { ...D().prog, swaps: { ...D().prog.swaps, [id]: true } } }); render(); toast('Swapped to an easy run. Move the hard session to another day if you want to keep it.'); break;
+    case 'ease': { syncWatchSoon();
       S.store.save({ prog: { ...D().prog, eases: { ...(D().prog.eases || {}), [id]: true } } }); render();
-      toast(`Eased: fewer reps and 5 s/km slower.${S.ic ? ' Send to your watch to update it there.' : ''}`); break;
+      toast(`Eased: fewer reps and 5 s/km slower.`); break;
     }
-    case 'unease': { const e = { ...(D().prog.eases || {}) }; delete e[id]; S.store.save({ prog: { ...D().prog, eases: e } }); render(); break; }
-    case 'unswap': { const sw = { ...D().prog.swaps }; delete sw[id]; S.store.save({ prog: { ...D().prog, swaps: sw } }); render(); break; }
-    case 'move-tomorrow': {
+    case 'unease': syncWatchSoon(); { const e = { ...(D().prog.eases || {}) }; delete e[id]; S.store.save({ prog: { ...D().prog, eases: e } }); render(); break; }
+    case 'unswap': syncWatchSoon(); { const sw = { ...D().prog.swaps }; delete sw[id]; S.store.save({ prog: { ...D().prog, swaps: sw } }); render(); break; }
+    case 'move-tomorrow': { syncWatchSoon();
       const s = sessions().find(x => x.id === id), d = addDays(s.date, 1);
       const clash = sessions().find(x => x.date === d && isHard(x));
       S.store.save({ prog: { ...D().prog, moves: { ...D().prog.moves, [id]: d } } }); render();

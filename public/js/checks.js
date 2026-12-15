@@ -196,20 +196,21 @@ export function workoutFor(s, targets, { cap, maxHR, longCap }) {
   const tail = strides ? `\n\nStrides ${strides}x\n- Stride 20s 90-100% HR intensity=active\n- Recovery 60s ${REC}` : '';
   let d;
   const HARD = `${Math.min(95, hi + 10)}-${Math.min(100, hi + 18)}% HR`;
+  const WU = (c && c.wu) || '15m', CD = (c && c.cd) || '10m';
   if (c && c.type === 'prog') {
     const b = c.blocks || 1, gap = b > 1 ? (c.gap ?? 1) : 0, first = Math.max(0, +(c.km - c.fast * b - gap * (b - 1) - (c.after || 0)).toFixed(1));
     const fast = `${c.fast}km ${paceRange(tp.pace)} intensity=active`;
     d = `${first ? `- ${first}km ${EASY}\n\n` : ''}${b > 1 ? `Main Set ${b}x\n- ${fast}\n- ${gap}km ${REC}` : `- ${fast}`}${c.after ? `\n\n- ${c.after}km ${EASY}` : ''}`;
-  } else if (c && c.type === 'reps' && !c.pace) d = `Warmup\n- 15m ${EASY}\n\nMain Set ${c.n}x\n- Rep ${durTxt(c.sec)} ${HARD} intensity=active\n- Recovery ${/back down/i.test(c.rest || '') ? durTxt(c.sec) : durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- 10m ${EASY}`;
-  else if (c && c.type === 'reps') d = `Warmup\n- 15m ${EASY}\n\nMain Set ${c.n}x\n- Rep ${c.sec ? durTxt(c.sec) : distTxt(c.dist)} ${paceRange(tp.pace)} intensity=active\n- Recovery ${durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- 10m ${EASY}`;
+  } else if (c && c.type === 'reps' && !c.pace) d = `Warmup\n- ${WU} ${EASY}\n\nMain Set ${c.n}x\n- Rep ${durTxt(c.sec)} ${HARD} intensity=active\n- Recovery ${/back down/i.test(c.rest || '') ? durTxt(c.sec) : durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- ${CD} ${EASY}`;
+  else if (c && c.type === 'reps') d = `Warmup\n- ${WU} ${EASY}\n\nMain Set ${c.n}x\n- Rep ${c.sec ? durTxt(c.sec) : distTxt(c.dist)} ${paceRange(tp.pace)} intensity=active\n- Recovery ${durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- ${CD} ${EASY}`;
   else if (c && c.type === 'tempo') {
     const b = c.blocks || 1, each = Math.round(c.min / b);
-    d = b > 1 ? `Warmup\n- 15m ${EASY}\n\nMain Set ${b}x\n- Tempo ${each}m ${paceRange(tp.pace)} intensity=active\n- Recovery 3m ${REC}\n\nCooldown\n- 10m ${EASY}`
-      : `Warmup\n- 15m ${EASY}\n\n- Tempo ${c.min}m ${paceRange(tp.pace)} intensity=active\n\nCooldown\n- 10m ${EASY}`;
+    d = b > 1 ? `Warmup\n- ${WU} ${EASY}\n\nMain Set ${b}x\n- Tempo ${each}m ${paceRange(tp.pace)} intensity=active\n- Recovery 3m ${REC}\n\nCooldown\n- ${CD} ${EASY}`
+      : `Warmup\n- ${WU} ${EASY}\n\n- Tempo ${c.min}m ${paceRange(tp.pace)} intensity=active\n\nCooldown\n- ${CD} ${EASY}`;
   } else if (c && (c.type === 'easy' || c.type === 'long')) {
     const km = (s.title.match(/(\d+(?:\.\d+)?) km/) || [])[1], min = (s.title.match(/(\d+) min/) || [])[1];
     d = `- ${km ? km + 'km' : (min || 40) + 'm'} ${EASY}${tail}`;
-  } else if (c && c.type === 'tt') d = `Warmup\n- 15m ${EASY}\n\n- ${distTxt(c.dist || 5000)} ${/tempo|steady|controlled/i.test(s.title) ? `${Math.min(92, hi + 7)}-${Math.min(96, hi + 13)}% HR intensity=active` : 'all out, even pace'}\n\nCooldown\n- 10m ${EASY}`;
+  } else if (c && c.type === 'tt') d = `Warmup\n- ${WU} ${EASY}\n\n- ${distTxt(c.dist || 5000)} ${/tempo|steady|controlled/i.test(s.title) ? `${Math.min(92, hi + 7)}-${Math.min(96, hi + 13)}% HR intensity=active` : 'all out, even pace'}\n\nCooldown\n- ${CD} ${EASY}`;
   else d = [name, s.details].filter(Boolean).join('\n\n');
   return { id: s.id, date: s.date, type: 'Run', name, description: d };
 }
