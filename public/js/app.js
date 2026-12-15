@@ -116,7 +116,7 @@ const weekOf = date => { const p = D().plan; return p ? Math.floor(daysBetween(p
 function shell(body) {
   const tabs = [['today', 'Today'], ['plan', 'Plan'], ['progress', 'Progress'], ['settings', 'Settings']];
   const sync = !S.ic ? '' : S.sync.busy ? 'Syncing…' : S.sync.err ? esc(S.sync.err) : S.sync.at ? 'Synced ' + new Date(S.sync.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
-  return `<header class="top"><span class="brand">Splits</span><button class="sync${S.sync.err ? ' err' : ''}" data-act="refresh" ${S.ic ? '' : 'hidden'}>${sync}</button></header>
+  return `<header class="top"><span class="brand"><img src="icons/favicon.svg" alt="" width="26" height="26">Splits</span><button class="sync${S.sync.err ? ' err' : ''}" data-act="refresh" ${S.ic ? '' : 'hidden'}>${sync}</button></header>
   <main class="view">${body}</main>
   <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/${k}" class="${S.view === k ? 'on' : ''}" aria-current="${S.view === k ? 'page' : 'false'}"><span class="ti ti-${k}" aria-hidden="true"></span>${l}</a>`).join('')}</nav>
   ${S.toast ? `<div class="toast" role="status">${esc(S.toast)}</div>` : ''}`;
@@ -142,6 +142,7 @@ const renderLoading = msg => { root.innerHTML = `<div class="center"><p class="m
 // ---------- sign in ----------
 function renderSignIn(err) {
   root.innerHTML = `<div class="welcome">
+    <img class="logo" src="icons/icon.svg" alt="" width="96" height="96">
     <p class="eyebrow">Training plans that check themselves</p>
     <h1>Splits</h1>
     <p class="lede">Your own running plan, built around your race or uploaded from a coach. Every run is checked against its target from your Garmin, through intervals.icu, and the next workouts go to your watch.</p>
