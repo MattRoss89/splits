@@ -37,7 +37,7 @@ firebase.json, firestore.rules, .firebaserc
    - **Settings → Secrets and variables → Actions → Variables:** add `FIREBASE_PROJECT_ID`.
    - **Secrets:** add `FIREBASE_SERVICE_ACCOUNT`. To create it, run `npx firebase-tools init hosting:github` once on a computer, or go to Google Cloud console → IAM → Service accounts. Create a key for a service account with the *Firebase Hosting Admin* and *Firebase Rules Admin* roles, and paste the whole JSON.
 4. **Deploy.** Push to `main`. The workflow deploys to `https://<project-id>.web.app`, and pull requests get preview links.
-5. **Firestore rules.** Deploy them once from a computer with `npx firebase-tools deploy --only firestore:rules`. Alternatively, paste `firestore.rules` into the console under **Firestore → Rules**.
+5. **Firestore rules.** Paste `firestore.rules` into Firebase console → **Firestore → Rules** and click Publish. To have GitHub deploy them instead, give the service account the Firebase Rules Admin and Service Usage Consumer roles and set the repo variable `DEPLOY_RULES` to `true`. Or: Deploy them once from a computer with `npx firebase-tools deploy --only firestore:rules`. Alternatively, paste `firestore.rules` into the console under **Firestore → Rules**.
 6. **Sign-in on installed iPhone apps.** The app signs in through its own domain (`/__/auth/handler`). In Google Cloud console → **APIs & Services → Credentials**, open the *Web client (auto created by Google Service)*. Under **Authorised redirect URIs**, add `https://<project-id>.web.app/__/auth/handler`. If you add a custom domain later, add that domain's handler URL too, and add the domain under **Authentication → Settings → Authorised domains**.
 
 ## Try it locally

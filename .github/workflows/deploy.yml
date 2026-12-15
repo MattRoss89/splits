@@ -46,8 +46,11 @@ jobs:
           channelId: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'live' }}
           expires: 7d
           entryPoint: .
+      # Optional: set the repo variable DEPLOY_RULES to true once the service account has the
+      # Firebase Rules Admin and Service Usage Consumer roles. Until then, paste firestore.rules
+      # into Firebase console → Firestore → Rules (rules rarely change).
       - name: Deploy Firestore rules
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && vars.DEPLOY_RULES == 'true'
         env:
           SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
