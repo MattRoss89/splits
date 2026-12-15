@@ -94,3 +94,16 @@ test('race input mistakes are reported', () => {
   assert.ok(generatePlan(profile, { races: [{ name: 'A', km: 10, date: '2027-03-01', time: 'fast' }] }, '2026-12-15').errors.length);
   assert.ok(generatePlan(profile, { races: [{ name: 'Hyrox', km: 0, date: '2027-03-01' }] }, '2026-12-15').errors.length);
 });
+
+test('an eased session is 5 s/km slower and does not hold back the next one', () => {
+  const plan = normalisePlan({ name: 't', start: '2027-01-04', weeks: [
+    { n: 1, sessions: [{ day: 'Tue', title: '4 × 1 km at {p}', check: { type: 'reps', n: 4, dist: 1000, pace: '4:00' } }] },
+    { n: 2, sessions: [{ day: 'Tue', title: '5 × 1 km at {p}', check: { type: 'reps', n: 5, dist: 1000, pace: '3:55' } }] }] }).plan;
+  const ss = allSessions(plan).map((s, i) => i === 0 ? { ...s, eased: true, check: { ...s.check, n: 3 } } : s);
+  const acts = [{ id: 'a', date: '2027-01-05', type: 'Run', distanceKm: 8 }];
+  const laps = { a: Array.from({ length: 3 }, () => [{ distanceM: 1000, durationSec: 260, paceSecPerKm: 260 }, { distanceM: 300, durationSec: 120, paceSecPerKm: 400 }]).flat() };
+  const r = runChecks(ss, { acts, laps, cap: 155 }, '2027-01-10');
+  assert.equal(r.targets['w1-Tue-run'].pace, 245);
+  assert.equal(r.results['w1-Tue-run'].status, 'miss');
+  assert.equal(r.targets['w2-Tue-run'].pace, 235); // not held, because the miss was on an eased day
+});

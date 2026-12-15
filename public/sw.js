@@ -1,6 +1,6 @@
 // Offline shell: app files come from the network when online (so updates show at once) and from the cache when offline.
 // intervals.icu, Firebase and Google calls are never cached here.
-const CACHE = 'splits-v8';
+const CACHE = 'splits-v9';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/util.js', 'js/plan.js', 'js/checks.js',
   'js/intervals.js', 'js/firebase.js', 'js/store.js', 'js/cycle.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon.svg', 'icons/icon.svg'];
 

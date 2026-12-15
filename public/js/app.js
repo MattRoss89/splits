@@ -71,6 +71,20 @@ function sessions() {
   return allSessions(plan).map(s => {
     const x = { ...s, date0: s.date, date: prog.moves[s.id] || s.date };
     // swapped to an easy run on a low-readiness day
+    // eased on a low-readiness day: about a third less work, 5 s/km slower (the pace is adjusted in runChecks)
+    if ((prog.eases || {})[s.id] && !prog.swaps[s.id] && s.check && (s.check.type === 'reps' || s.check.type === 'tempo')) {
+      const c = { ...s.check };
+      let title;
+      if (c.type === 'reps') {
+        c.n = Math.max(2, Math.round(c.n * 2 / 3));
+        title = `${c.n} × ${c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m'} at {p}, ${c.rest || 'jog between'} (eased from ${s.check.n})`;
+      } else {
+        c.min = Math.max(10, Math.round(c.min * 2 / 3));
+        c.blocks = c.min >= 30 ? Math.min(c.blocks || 1, 2) : 1;
+        title = c.blocks > 1 ? `${c.blocks} × ${Math.round(c.min / c.blocks)} min at {p}, 3 min jog between (eased from ${s.check.min} min)` : `Tempo ${c.min} min at {p} (eased from ${s.check.min} min)`;
+      }
+      Object.assign(x, { title, check: c, eased: true });
+    }
     if (prog.swaps[s.id]) Object.assign(x, { title: 'Easy run 30 min (swapped from: ' + s.title.replace('{p}', s.check && s.check.pace ? pace(s.check.pace) + ' /km' : '') + ')', check: { type: 'easy' }, details: '', swapped: true });
     return x;
   });
@@ -335,7 +349,7 @@ function startPlan() {
   const p = S.ob.result.plan;
   const profile = { ...D().profile };
   if (p.easyCap) { profile.easyCap = p.easyCap; profile.easyCapSet = true; }
-  S.store.save({ plan: p, profile, prog: { moves: {}, ticks: {}, swaps: {}, checkins: D().prog.checkins || {} } });
+  S.store.save({ plan: p, profile, prog: { moves: {}, ticks: {}, swaps: {}, eases: {}, checkins: D().prog.checkins || {} } });
   S.ob = null; S.view = 'today'; location.hash = '#/today';
   render(); refresh();
   toast('Plan started.');
@@ -376,6 +390,7 @@ function viewToday() {
   const hard = tdy.some(s => s.check && (s.check.pace || s.check.type === 'tt' || s.check.type === 'race'));
   const swappable = tdy.find(s => isHard(s) && !(computed().results[s.id] || {}).act);
   const swappedToday = tdy.find(s => s.swapped);
+  const easedToday = tdy.find(s => s.eased && !s.swapped);
   const plain = s => sessionText(s, targets);
   const notes = [];
   const capT = x => x.charAt(0).toUpperCase() + x.slice(1);
@@ -425,7 +440,7 @@ function viewToday() {
     ${rd.bb != null ? `<div><dt>Body Battery</dt><dd>${rd.bb}</dd></div>` : ''}
     ${rd.sleep != null || rd.sleepScore != null ? `<div><dt>Sleep</dt><dd>${rd.sleep != null ? rd.sleep + ' h' : ''}${rd.sleepScore != null ? ` · ${rd.sleepScore}` : ''}</dd></div>` : ''}
     ${ph && ph.phase ? `<div><dt>Cycle</dt><dd>${PHASE_LABEL[ph.phase]}${ph.day ? ' · day ' + ph.day : ''}</dd></div>` : ''}
-    </dl>${rd.level >= 1 && swappable ? `<div class="actions left"><button class="btn small" data-act="swap" data-id="${swappable.id}">Swap to 30 min easy</button><button class="btn small" data-act="move-tomorrow" data-id="${swappable.id}">Move to tomorrow</button></div>` : ''}</div>` : '';
+    </dl>${rd.level >= 1 && swappable ? `<div class="actions left">${!swappable.eased && swappable.check && (swappable.check.type === 'reps' || swappable.check.type === 'tempo') ? `<button class="btn small${rd.level === 1 ? ' primary' : ''}" data-act="ease" data-id="${swappable.id}">Ease it</button>` : ''}<button class="btn small${rd.level === 2 ? ' primary' : ''}" data-act="swap" data-id="${swappable.id}">Swap to 30 min easy</button><button class="btn small" data-act="move-tomorrow" data-id="${swappable.id}">Move to tomorrow</button></div>${rd.level === 1 ? '<p class="note">Ease it keeps the session with about a third less work, 5 s/km slower.</p>' : ''}` : ''}</div>` : '';
   const ci = D().prog.checkins[today] || {}, cy = cycle();
   const sym = cy && cy.log ? cy.log[today] : null;
   const opt = (k, v, l, cur) => `<button type="button" class="chip${cur === v ? ' on' : ''}" data-act="checkin" data-k="${k}" data-v="${v}">${l}</button>`;
@@ -456,6 +471,7 @@ function viewToday() {
     ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="move" data-id="${main.id}">Move this session</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
     ${others.length ? `<p class="also">Also today: ${others.map(s => `<b>${esc(plain(s))}</b>`).join(', ')}.</p>` : ''}
     ${swappedToday ? `<div class="actions left"><button class="btn small" data-act="unswap" data-id="${swappedToday.id}">Undo swap: back to the planned session</button></div>` : ''}
+    ${easedToday ? `<div class="actions left"><button class="btn small" data-act="unease" data-id="${easedToday.id}">Undo: back to the full session</button></div>` : ''}
     ${stamp}
     <div class="coach">${notes.map(p => `<p>${esc(p)}</p>`).join('')}</div>
   </section>
@@ -638,6 +654,11 @@ document.addEventListener('click', async e => {
       render(); break;
     }
     case 'swap': S.store.save({ prog: { ...D().prog, swaps: { ...D().prog.swaps, [id]: true } } }); render(); toast('Swapped to an easy run. Move the hard session to another day if you want to keep it.'); break;
+    case 'ease': {
+      S.store.save({ prog: { ...D().prog, eases: { ...(D().prog.eases || {}), [id]: true } } }); render();
+      toast(`Eased: fewer reps and 5 s/km slower.${S.ic ? ' Send to your watch to update it there.' : ''}`); break;
+    }
+    case 'unease': { const e = { ...(D().prog.eases || {}) }; delete e[id]; S.store.save({ prog: { ...D().prog, eases: e } }); render(); break; }
     case 'unswap': { const sw = { ...D().prog.swaps }; delete sw[id]; S.store.save({ prog: { ...D().prog, swaps: sw } }); render(); break; }
     case 'move-tomorrow': {
       const s = sessions().find(x => x.id === id), d = addDays(s.date, 1);

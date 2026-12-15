@@ -50,10 +50,13 @@ export function runChecks(sessions, data, today = todayYmd()) {
       const prev = last[c.cat];
       let p = c.pace, why = '';
       if (prev && prev.missed && p < prev.pace && !/race pace/i.test(s.title)) { p = prev.pace; why = `Held at ${pace(p)}: the last ${c.cat === 'int' ? 'interval' : 'tempo'} session missed its target.`; }
+      // an eased session (low readiness) runs 5 s/km slower than whatever it would have been
+      if (s.eased) { p += 5; why = (why ? why + ' ' : '') + 'Eased for today: fewer reps and 5 s/km slower.'; }
       targets[s.id] = { pace: p, why };
     }
     results[s.id] = check(s);
-    if (c && c.pace && results[s.id].status !== 'none' && !results[s.id].pending) last[c.cat] = { pace: targets[s.id].pace, missed: results[s.id].status === 'miss' };
+    // an eased session doesn't move the pacing on: the next one carries on from the last full session
+    if (c && c.pace && !s.eased && results[s.id].status !== 'none' && !results[s.id].pending) last[c.cat] = { pace: targets[s.id].pace, missed: results[s.id].status === 'miss' };
   }
   return { results, targets, actsFor };
 
