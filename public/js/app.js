@@ -149,6 +149,7 @@ function renderSignIn(err) {
     ${S.fb ? `<button class="btn primary big" data-act="google"><span class="g" aria-hidden="true">G</span> Continue with Google</button>` : `<p class="note">Google sign-in isn't set up on this copy of the app yet.</p>`}
     <button class="btn link" data-act="local">Use on this device only, without an account</button>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    ${installEvt && !isStandalone() ? '<button class="btn" data-act="install">Install Splits on this device</button>' : ''}
     <p class="note">Your intervals.icu key is stored only on your device. Your plan and progress sync through your Google account.</p>
   </div>`;
 }
@@ -340,6 +341,29 @@ function startPlan() {
   toast('Plan started.');
 }
 
+// ---------- install to home screen ----------
+// Browsers hide their own install banner for a while after it's swiped away, so the app keeps its own button.
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (S.store && !S.ob) render(); else if (!S.store && document.querySelector('.welcome')) renderSignIn(); });
+window.addEventListener('appinstalled', () => { installEvt = null; try { localStorage.setItem('splits.installed', '1'); } catch (e) {} if (S.store && !S.ob) { render(); toast('Splits is on your home screen.'); } });
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = () => isIOS() || /Android/i.test(navigator.userAgent);
+function installBody() {
+  if (installEvt) return `<button class="btn primary" data-act="install">Install Splits</button>`;
+  if (isIOS()) return `<ol class="setup"><li>Tap the <b>Share</b> button (the square with an arrow, at the bottom of Safari or in the address bar).</li><li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol><p class="note">In Chrome on iPhone, Share is at the top right of the address bar.</p>`;
+  return `<ol class="setup"><li>Open your browser's menu (<b>⋮</b> in Chrome, top right).</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>, then <b>Install</b>.</li></ol>`;
+}
+function installCard(compact) {
+  if (isStandalone()) return '';
+  if (compact) {
+    let dismissed = 0; try { dismissed = +localStorage.getItem('splits.installHide') || 0; } catch (e) {}
+    if (!isMobile() || Date.now() - dismissed < 14 * 864e5) return '';
+    return `<section class="card install"><div class="row-between"><h3>Put Splits on your home screen</h3><button class="icon" data-act="install-hide" aria-label="Hide for two weeks">✕</button></div><p class="muted">It opens full screen like an app and works offline.</p>${installBody()}</section>`;
+  }
+  return `<section class="card"><h3>Install on this device</h3><p class="muted">Add Splits to your home screen so it opens full screen like an app and works offline.</p>${installBody()}</section>`;
+}
+
 // ---------- Today ----------
 function viewToday() {
   const { ss, results, targets } = computed();
@@ -409,6 +433,12 @@ function viewToday() {
   const npi = tracking ? nextPeriodIn(cy, today) : null;
   const checkin = `<section class="card checkin"><h3>How do you feel today?</h3>
     <div class="chips">${opt('feel', 'great', 'Great', ci.feel)}${opt('feel', 'ok', 'OK', ci.feel)}${opt('feel', 'rough', 'Rough', ci.feel)}</div>
+    <label class="bbrow"><span class="mini">Body Battery this morning</span><input type="number" inputmode="numeric" min="0" max="100" placeholder="0–100" value="${ci.bb ?? ''}" data-act="checkin-bb" aria-label="Body Battery this morning"></label>
+    <details class="help"><summary>Where do I find it?</summary><ul>
+      <li><b>On your watch:</b> from the watch face, scroll up or down through the glances (widgets) to <b>Body Battery</b>. It's the number from 0 to 100.</li>
+      <li><b>In the Garmin Connect app:</b> on <b>My Day</b> (or <b>Today</b>), tap the <b>Body Battery</b> card.</li>
+      <li>Use the reading from when you get up, before your run. Optional: skip it on days you don't check.</li>
+    </ul></details>
     <p class="mini">Legs</p><div class="chips">${opt('sore', 'none', 'Fresh', ci.sore)}${opt('sore', 'some', 'A bit sore', ci.sore)}${opt('sore', 'lots', 'Very sore', ci.sore)}</div>
     ${tracking ? `<p class="mini">Period symptoms</p><div class="chips">${opt('symptoms', 'none', 'None', sym)}${opt('symptoms', 'mild', 'Mild', sym)}${opt('symptoms', 'strong', 'Strong', sym)}</div>
       <div class="actions left"><button type="button" class="btn small" data-act="period-start">My period started today</button>${npi != null && npi <= 7 ? `<span class="note">Next period expected in about ${npi} day${npi === 1 ? '' : 's'}.</span>` : ''}</div>` : ''}
@@ -430,6 +460,7 @@ function viewToday() {
     <div class="coach">${notes.map(p => `<p>${esc(p)}</p>`).join('')}</div>
   </section>
   ${checkin}
+  ${installCard(true)}
   ${S.ic ? `<section class="card"><h3>Your watch</h3><p class="muted">Sends the next 14 days of sessions to intervals.icu, which puts them on your Garmin at its next sync.</p><button class="btn primary" data-act="send">Send the next 14 days to my watch</button></section>`
     : `<section class="card"><h3>Connect your watch</h3><p class="muted">Add your intervals.icu key on this device to check runs automatically and send workouts to your Garmin.</p><button class="btn primary" data-act="connect">Connect intervals.icu</button></section>`}`;
 }
@@ -479,7 +510,8 @@ function viewProgress() {
   const keyOk = key.filter(s => results[s.id].status === 'hit').length;
   const w = S.wellness, last = n => w.filter(x => x.date > addDays(today, -n));
   const avg = (a, k) => { const v = a.map(x => x[k]).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
-  const b7 = avg(last(7), 'bodyBattery');
+  const typed = Object.entries(D().prog.checkins || {}).filter(([d, c]) => d > addDays(today, -7) && c.bb != null).map(([, c]) => ({ bodyBattery: c.bb }));
+  const b7 = avg([...last(7), ...typed], 'bodyBattery');
   const r7 = avg(last(7), 'restingHR'), r28 = avg(last(28), 'restingHR'), s7 = avg(last(7), 'sleepHours');
   const row = (k, v, sub = '', cls = '') => `<div class="row"><dt>${k}</dt><dd class="${cls}">${v}${sub ? `<small>${sub}</small>` : ''}</dd></div>`;
   const recent = [...S.acts].sort((a, b) => (b.start || '').localeCompare(a.start || '')).slice(0, 10);
@@ -492,7 +524,7 @@ function viewProgress() {
   <section class="card"><h3>Recovery</h3><dl class="stats">
     ${row('Resting HR, 7 days', r7 ? Math.round(r7) + ' bpm' : '–', r28 ? `28-day ${Math.round(r28)}` : '', r7 && r28 && r7 - r28 >= 3 ? 'warn' : 'ok')}
     ${row('Sleep, 7 days', s7 ? s7.toFixed(1) + ' h' : '–', 'Aim for 7–9', s7 && s7 < 7 ? 'warn' : 'ok')}
-    ${row('Body Battery, 7 days', b7 != null ? Math.round(b7) : '–', b7 == null ? 'Not coming through from intervals.icu yet' : 'Morning level', b7 != null && b7 < 50 ? 'warn' : 'ok')}
+    ${row('Body Battery, 7 days', b7 != null ? Math.round(b7) : '–', b7 == null ? 'Add it in Today’s check-in' : 'Morning level', b7 != null && b7 < 50 ? 'warn' : 'ok')}
   </dl></section>
   ${(plan.races || []).length ? `<section class="card"><h3>Races</h3><dl class="stats">${plan.races.map(r => row(esc(r.name), r.date < today ? 'Done' : daysBetween(today, r.date) + ' days', fmtDay(r.date, { day: 'numeric', month: 'short', year: 'numeric' }) + (r.goal ? ' · goal ' + esc(r.goal) : '') + (r.priority === 'B' ? ' · tune-up' : ''))).join('')}</dl></section>` : ''}
   <section class="card"><h3>Recent activities</h3><ul class="recent">${recent.map(a => `<li><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short' })}</span><span>${esc(actLabel(a))}</span><span class="mono">${a.avgHR ? a.avgHR + ' bpm' : ''}</span></li>`).join('') || '<li class="muted">No activities yet.</li>'}</ul></section>`;
@@ -518,6 +550,7 @@ function viewSettings() {
     <p class="muted">${esc(plan.name)} · ${plan.weeks.length} weeks from ${fmtDay(plan.start, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
     <div class="actions left"><button class="btn" data-act="export">Download as JSON</button><button class="btn" data-act="replace">New or uploaded plan</button><button class="btn" data-act="profile">Edit running profile</button></div>
   </section>
+  ${installCard(false)}
   <section class="card"><h3>Account</h3>
     <p class="muted">${S.local ? 'Using Splits on this device only, without an account.' : `Signed in as ${esc(S.user.email)}.`}</p>
     <div class="actions left">${S.local ? (S.fb ? '<button class="btn" data-act="leave-local">Sign in with Google instead</button>' : '') : '<button class="btn" data-act="signout">Sign out</button>'}<button class="btn danger" data-act="wipe">Delete my data</button></div>
@@ -580,6 +613,13 @@ document.addEventListener('click', async e => {
     case 'move': openMove(id); break;
     case 'tick': { const t = { ...D().prog.ticks }; t[id] = !t[id]; if (!t[id]) delete t[id]; S.store.save({ prog: { ...D().prog, ticks: t } }); render(); break; }
     case 'send': sendToWatch(); break;
+    case 'install': {
+      if (!installEvt) { render(); break; }
+      installEvt.prompt();
+      try { await installEvt.userChoice; } catch (e) {}
+      installEvt = null; render(); break;
+    }
+    case 'install-hide': try { localStorage.setItem('splits.installHide', String(Date.now())); } catch (e) {} render(); break;
     case 'checkin': {
       const today = todayYmd(), k = b.dataset.k, v = b.dataset.v;
       if (k === 'symptoms') {
@@ -629,6 +669,12 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.matches('input[data-act=checkin-bb]')) {
+    const today = todayYmd(), all = { ...D().prog.checkins }, c = { ...(all[today] || {}) };
+    const v = Math.round(+t.value);
+    if (t.value === '' || !(v >= 0 && v <= 100)) delete c.bb; else c.bb = v;
+    all[today] = c; S.store.save({ prog: { ...D().prog, checkins: all } }); render(); return;
+  }
   if (S.ob && t.matches('form[data-form=about] select[name=sex]')) { Object.assign(S.ob.profile, { cTrack: '', cSync: '' }, formData(t.form)); renderOnboarding(); return; }
   if (t.matches('input[type=checkbox][data-act=tick]')) {
     const ticks = { ...D().prog.ticks }; if (t.checked) ticks[t.dataset.id] = true; else delete ticks[t.dataset.id];

@@ -51,3 +51,9 @@ test('Body Battery counts when intervals.icu sends it', () => {
   assert.equal(day(20).pts, 2);
   assert.equal(day(80).bb, 80);
 });
+
+test('a typed Body Battery is used when intervals.icu has none', () => {
+  assert.equal(readiness([], '2027-01-29', { checkin: { bb: 25 } }).level, 1);
+  assert.equal(readiness([], '2027-01-29', { checkin: { bb: 25 } }).pts, 2);
+  assert.equal(readiness([], '2027-01-29', { checkin: { bb: 70 } }).level, 0);
+});
