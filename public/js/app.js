@@ -1,4 +1,4 @@
-import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
+import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
 import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
@@ -468,7 +468,7 @@ function viewToday() {
     ${tp && tp.why ? `<p class="note">${esc(tp.why)}</p>` : ''}
     ${main && main.details ? `<p class="details">${esc(main.details)}</p>` : ''}
     ${sheet}
-    ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="move" data-id="${main.id}">Move this session</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
+    ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="edit" data-id="${main.id}">Move or change</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
     ${others.length ? `<p class="also">Also today: ${others.map(s => `<b>${esc(plain(s))}</b>`).join(', ')}.</p>` : ''}
     ${swappedToday ? `<div class="actions left"><button class="btn small" data-act="unswap" data-id="${swappedToday.id}">Undo swap: back to the planned session</button></div>` : ''}
     ${easedToday ? `<div class="actions left"><button class="btn small" data-act="unease" data-id="${easedToday.id}">Undo: back to the full session</button></div>` : ''}
@@ -497,18 +497,20 @@ function viewPlan() {
       const box = s.kind === 'rest' ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
       return `<li class="${s.kind}${s.date === today ? ' today' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
         <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
-        ${s.kind !== 'rest' ? `<button class="icon" data-act="move" data-id="${s.id}" aria-label="Move">⋯</button>` : '<span></span>'}</li>`;
+        <button class="icon" data-act="edit" data-id="${s.id}" aria-label="Edit or move">⋯</button></li>`;
     }).join('');
     const work = list.filter(s => s.kind !== 'rest');
     const done = work.filter(s => (results[s.id] && results[s.id].status !== 'none') || D().prog.ticks[s.id]).length;
     const key = work.filter(s => s.check && s.check.pace && results[s.id] && results[s.id].status !== 'none');
     const start = addDays(plan.start, (n - 1) * 7);
     return `<details class="week${n === cw ? ' now' : ''}" data-n="${n}" ${S.openWeeks.has(n) ? 'open' : ''}><summary><span class="wn">${String(n).padStart(2, '0')}</span><span class="wt"><b>${esc(w.phase || 'Week ' + n)}${n === cw ? ' · this week' : ''}</b><span>${fmtDay(start, { day: 'numeric', month: 'short' })} – ${fmtDay(addDays(start, 6), { day: 'numeric', month: 'short' })}</span></span><span class="ws">${done}/${work.length}</span></summary>
-      <div class="body">${key.length ? `<p class="wsum">${key.filter(s => results[s.id].status === 'hit').length} of ${key.length} key sessions on target</p>` : ''}${w.focus ? `<p class="focus">${esc(w.focus)}</p>` : ''}<ul class="sess">${items}</ul></div></details>`;
+      <div class="body">${key.length ? `<p class="wsum">${key.filter(s => results[s.id].status === 'hit').length} of ${key.length} key sessions on target</p>` : ''}${w.focus ? `<p class="focus">${esc(w.focus)}</p>` : ''}<ul class="sess">${items}</ul><button class="btn link small addsess" data-act="add-session" data-date="${start < today && today <= addDays(start, 6) ? today : start}">+ Add a session to this week</button></div></details>`;
   }).join('');
   const all = ss.filter(s => s.kind !== 'rest'), doneAll = all.filter(s => (results[s.id] && results[s.id].status !== 'none') || D().prog.ticks[s.id]).length;
   return `<section><p class="eyebrow">${esc(plan.source === 'generated' ? 'Built for you' : 'Uploaded plan')}</p><h1>${esc(plan.name)}</h1>
     <div class="progress"><span>${doneAll} of ${all.length} sessions done</span><div class="bar"><i style="width:${all.length ? doneAll / all.length * 100 : 0}%"></i></div></div></section>
+    ${racesCard()}
+    <p class="note">Tap ⋯ on any session to change it, move it or delete it.</p>
     <div class="weeks">${weeks}</div>`;
 }
 
@@ -564,7 +566,7 @@ function viewSettings() {
   </section>
   <section class="card"><h3>Plan</h3>
     <p class="muted">${esc(plan.name)} · ${plan.weeks.length} weeks from ${fmtDay(plan.start, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
-    <div class="actions left"><button class="btn" data-act="export">Download as JSON</button><button class="btn" data-act="replace">New or uploaded plan</button><button class="btn" data-act="profile">Edit running profile</button></div>
+    <div class="actions left"><button class="btn" data-act="rename">Rename</button><button class="btn" data-act="export">Download as JSON</button><button class="btn" data-act="replace">New or uploaded plan</button><button class="btn" data-act="profile">Edit running profile</button></div>
   </section>
   ${installCard(false)}
   <section class="card"><h3>Account</h3>
@@ -575,27 +577,206 @@ function viewSettings() {
 }
 
 // ---------- move dialog ----------
-function openMove(id) {
-  const s = sessions().find(x => x.id === id); if (!s) return;
+// ---------- editing the plan ----------
+// The plan is the athlete's own copy: sessions can be changed, added and deleted, and races added or updated.
+function savePlan(mutate) {
+  const p = JSON.parse(JSON.stringify(D().plan));
+  mutate(p);
+  p.weeks = p.weeks.filter(w => w.sessions.length).sort((a, b) => a.n - b.n);
+  p.races = (p.races || []).sort((a, b) => a.date < b.date ? -1 : 1);
+  S.store.save({ plan: p });
+}
+function findSession(p, id) {
+  for (const w of p.weeks) { const i = w.sessions.findIndex(x => x.id === id); if (i >= 0) return { w, i, s: w.sessions[i] }; }
+  return null;
+}
+function weekFor(p, date) {
+  const n = Math.floor(daysBetween(p.start, date) / 7) + 1;
+  let w = p.weeks.find(x => x.n === n);
+  if (!w) { w = { n, phase: '', focus: '', sessions: [] }; p.weeks.push(w); }
+  return w;
+}
+function forgetProgress(ids) {
+  const prog = JSON.parse(JSON.stringify(D().prog));
+  for (const k of ['moves', 'ticks', 'swaps', 'eases']) for (const id of ids) if (prog[k]) delete prog[k][id];
+  S.store.save({ prog });
+}
+const newId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+const KIND_LABELS = [['run', 'Run'], ['strength', 'Strength'], ['hybrid', 'Hybrid / gym'], ['race', 'Race'], ['rest', 'Rest']];
+const CHECK_LABELS = [['', 'No check'], ['easy', 'Easy run (heart rate cap)'], ['long', 'Long run (heart rate cap)'], ['reps', 'Intervals (reps at a pace)'], ['tempo', 'Tempo (minutes at a pace)'], ['tt', 'Time trial'], ['race', 'Race']];
+
+function openEditor(id, newDate) {
+  const plan = D().plan, isNew = !id;
+  const cur = isNew ? null : sessions().find(x => x.id === id);
+  if (!isNew && !cur) return;
+  const raw = isNew ? { kind: 'run', title: '', details: '', check: { type: 'easy' } } : findSession(plan, id).s;
+  const c = raw.check || {};
+  const date = isNew ? newDate : cur.date;
+  const opt = (list, v) => list.map(([k, l]) => `<option value="${k}" ${String(k) === String(v ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('');
   const dlg = document.createElement('dialog');
   dlg.className = 'sheetdlg';
-  dlg.innerHTML = `<form method="dialog" class="form"><h3>Move session</h3><p class="muted">${esc(sessionText(s, computed().targets))}</p>
-    ${field('New date', `<input type="date" name="date" value="${s.date}">`, s.date !== s.date0 ? `Planned for ${fmtDay(s.date0, { weekday: 'long', day: 'numeric', month: 'short' })}` : '')}
-    <p class="note">Avoid two hard days back to back.</p>
-    <div class="actions">${s.date !== s.date0 ? '<button value="reset" class="btn">Back to planned day</button>' : ''}<button value="cancel" class="btn">Cancel</button><button value="ok" class="btn primary">Move</button></div></form>`;
+  dlg.innerHTML = `<form method="dialog" class="form" novalidate>
+    <h3>${isNew ? 'Add a session' : 'Edit session'}</h3>
+    <div class="row2">${field('Date', `<input type="date" name="date" value="${date}" min="${plan.start}">`, !isNew && cur.date !== cur.date0 ? `Planned for ${fmtDay(cur.date0, { weekday: 'short', day: 'numeric', month: 'short' })}` : '')}${field('Type', `<select name="kind">${opt(KIND_LABELS, raw.kind)}</select>`)}</div>
+    ${field('What to do', `<input name="title" value="${esc(raw.title)}" placeholder="e.g. 6 × 800 m at {p}, 75 s jog">`, 'Write {p} where the target pace should show.')}
+    ${field('How it’s checked', `<select name="check">${opt(CHECK_LABELS, c.type || '')}</select>`)}
+    <div class="row2" data-for="reps">${field('Reps', num('n', c.n || ''))}${field('Rep distance (m)', num('dist', c.type === 'reps' ? c.dist || '' : ''))}</div>
+    <div class="row2" data-for="reps tempo">${field('Pace per km', `<input name="pace" value="${c.pace ? pace(c.pace) : ''}" placeholder="4:05" inputmode="numeric">`)}<span data-for="reps">${field('Recovery', `<input name="rest" value="${esc(c.rest || '')}" placeholder="90 s jog">`)}</span><span data-for="tempo">${field('Minutes at pace', num('min', c.min || ''))}</span></div>
+    <div data-for="tempo">${field('Blocks', num('blocks', c.blocks || 1, 'min="1" max="6"'), 'For example 2 for 2 × 15 min.')}</div>
+    <div data-for="tt race">${field('Distance (m)', num('rdist', (c.type === 'tt' || c.type === 'race') ? c.dist || '' : ''))}</div>
+    ${field('Notes', `<textarea name="details" rows="2">${esc(raw.details || '')}</textarea>`)}
+    <p class="err" hidden></p>
+    <div class="actions">${!isNew ? '<button value="delete" class="btn danger" formnovalidate>Delete</button>' : ''}${!isNew && cur.date !== cur.date0 ? '<button value="reset" class="btn">Back to planned day</button>' : ''}<button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div>
+  </form>`;
   document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  const show = () => { const t = form.check.value; form.querySelectorAll('[data-for]').forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(t); }); };
+  form.check.addEventListener('change', show);
+  form.kind.addEventListener('change', () => { if (form.kind.value === 'race') form.check.value = 'race'; if (form.kind.value === 'rest' || form.kind.value === 'strength') form.check.value = ''; show(); });
+  show();
+  // validate before closing on Save
+  form.addEventListener('submit', e => {
+    if (e.submitter && e.submitter.value === 'save') {
+      const msg = validate(form);
+      if (msg) { e.preventDefault(); const el = form.querySelector('.err'); el.textContent = msg; el.hidden = false; }
+    }
+  });
   dlg.addEventListener('close', () => {
-    const v = dlg.returnValue, d = dlg.querySelector('input').value;
+    const v = dlg.returnValue, f = Object.fromEntries(new FormData(form).entries());
     dlg.remove();
-    const moves = { ...D().prog.moves };
-    if (v === 'reset') delete moves[id];
-    else if (v === 'ok' && /^\d{4}-\d{2}-\d{2}$/.test(d)) { if (d === s.date0) delete moves[id]; else moves[id] = d; }
-    else return;
-    S.store.save({ prog: { ...D().prog, moves } });
+    if (v === 'reset') { const m = { ...D().prog.moves }; delete m[id]; S.store.save({ prog: { ...D().prog, moves: m } }); render(); return toast('Moved back to its planned day.'); }
+    if (v === 'delete') {
+      if (!confirm('Delete this session from your plan?')) return;
+      savePlan(p => { const hit = findSession(p, id); if (hit) hit.w.sessions.splice(hit.i, 1); p.races = (p.races || []).filter(r => r.sid !== id); });
+      forgetProgress([id]); render(); return toast('Session deleted.');
+    }
+    if (v !== 'save') return;
+    const check = checkFrom(f);
+    const body = { kind: f.kind, title: f.title.trim() || (f.kind === 'rest' ? 'Rest' : 'Session'), details: f.details.trim(), check: check || undefined };
+    if (isNew) {
+      savePlan(p => { weekFor(p, f.date).sessions.push({ id: newId('custom'), date: f.date, ...body }); });
+    } else {
+      savePlan(p => { const hit = findSession(p, id); if (hit) { Object.assign(hit.s, body); if (!check) delete hit.s.check; } });
+      const prog = JSON.parse(JSON.stringify(D().prog));
+      if (f.date === cur.date0) delete prog.moves[id]; else prog.moves[id] = f.date;
+      if (prog.swaps) delete prog.swaps[id];
+      if (prog.eases) delete prog.eases[id];
+      S.store.save({ prog });
+    }
     render();
-    toast(v === 'reset' ? 'Moved back to its planned day.' : `Moved to ${fmtDay(d, { weekday: 'long', day: 'numeric', month: 'short' })}.${S.ic ? ' Resend to your watch to update it there.' : ''}`);
+    toast(`${isNew ? 'Session added' : 'Saved'}.${S.ic && f.date >= todayYmd() && f.date <= addDays(todayYmd(), 13) ? ' Resend to your watch to update it there.' : ''}`);
   });
   dlg.showModal();
+}
+function validate(form) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date.value)) return 'Choose a date.';
+  if (form.date.value < D().plan.start) return 'The date is before your plan starts.';
+  const t = form.check.value;
+  if (t === 'reps' && !(+form.n.value > 0 && +form.dist.value > 0 && parsePace(form.pace.value))) return 'Intervals need the number of reps, the rep distance and a pace like 4:05.';
+  if (t === 'tempo' && !(+form.min.value > 0 && parsePace(form.pace.value))) return 'A tempo needs the minutes at pace and a pace like 4:20.';
+  return '';
+}
+function checkFrom(f) {
+  const t = f.check;
+  if (!t) return null;
+  if (t === 'reps') return { type: 'reps', n: +f.n, dist: +f.dist, pace: parsePace(f.pace), rest: f.rest.trim() || '90 s jog', cat: 'int' };
+  if (t === 'tempo') return { type: 'tempo', min: +f.min, pace: parsePace(f.pace), blocks: Math.max(1, +f.blocks || 1), cat: 'tempo' };
+  if (t === 'tt' || t === 'race') return { type: t, dist: +f.rdist || null };
+  return { type: t };
+}
+
+// ---------- races ----------
+function racesCard() {
+  const plan = D().plan, today = todayYmd();
+  const rs = (plan.races || []).map((r, i) => ({ ...r, i }));
+  const rows = rs.map(r => `<li class="${r.date < today ? 'past' : ''}"><span class="mono">${fmtDay(r.date, { day: 'numeric', month: 'short' })}</span>
+    <span><b>${esc(r.name)}</b><small>${[r.distanceKm ? DISTANCES.find(d => d.km === r.distanceKm)?.label || r.distanceKm + ' km' : '', r.goal ? 'goal ' + esc(r.goal) : '', r.priority === 'B' ? 'tune-up' : ''].filter(Boolean).join(' · ')}</small></span>
+    <button class="icon" data-act="edit-race" data-i="${r.i}" aria-label="Edit race">⋯</button></li>`).join('');
+  return `<section class="card races"><div class="row-between"><h3>Races</h3><button class="btn small" data-act="add-race">+ Add race</button></div>
+    ${rows ? `<ul class="racelist">${rows}</ul>` : '<p class="muted">No races yet.</p>'}
+    ${rs.some(r => r.date >= today) ? `<button class="btn link small" data-act="rebuild">Re-plan from next week around these races</button>` : ''}
+  </section>`;
+}
+
+function openRace(i) {
+  const plan = D().plan, isNew = i == null, r = isNew ? { name: '', date: '', distanceKm: 10, goal: '', priority: 'A' } : plan.races[i];
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheetdlg';
+  dlg.innerHTML = `<form method="dialog" class="form" novalidate><h3>${isNew ? 'Add a race' : 'Edit race'}</h3>
+    ${field('Race name', `<input name="name" value="${esc(r.name)}" placeholder="e.g. Two Oceans Half">`)}
+    <div class="row2">${field('Date', `<input type="date" name="date" value="${esc(r.date)}">`)}${field('Distance', `<select name="km">${DISTANCES.map(d => `<option value="${d.km}" ${+d.km === +(r.distanceKm || 0) ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select>`)}</div>
+    <div class="row2">${field('Goal time', `<input name="goal" value="${esc(r.goal || '')}" placeholder="Optional, e.g. 1:25:00" inputmode="numeric">`)}${field('Type', `<select name="priority"><option value="A" ${r.priority !== 'B' ? 'selected' : ''}>Main race</option><option value="B" ${r.priority === 'B' ? 'selected' : ''}>Tune-up</option></select>`)}</div>
+    <p class="note">Saving puts the race in your plan on that day, clears other sessions that day, and makes the day before an easy shake-out. To re-plan the weeks around it too, use “Re-plan from next week”.</p>
+    <p class="err" hidden></p>
+    <div class="actions">${!isNew ? '<button value="delete" class="btn danger" formnovalidate>Delete</button>' : ''}<button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  form.addEventListener('submit', e => {
+    if (!e.submitter || e.submitter.value !== 'save') return;
+    const msg = !form.name.value.trim() ? 'Give the race a name.' : !/^\d{4}-\d{2}-\d{2}$/.test(form.date.value) ? 'Choose the race date.' : form.date.value < plan.start ? 'The date is before your plan starts.' : form.goal.value.trim() && !parseTime(form.goal.value) ? 'Write the goal time like 39:00 or 1:25:00.' : '';
+    if (msg) { e.preventDefault(); const el = form.querySelector('.err'); el.textContent = msg; el.hidden = false; }
+  });
+  dlg.addEventListener('close', () => {
+    const v = dlg.returnValue, f = Object.fromEntries(new FormData(form).entries());
+    dlg.remove();
+    const linked = p => r.sid || (allSessions(p).find(s => s.kind === 'race' && s.date === r.date) || {}).id;
+    if (v === 'delete') {
+      if (!confirm(`Delete ${r.name} and its race day from your plan?`)) return;
+      let sid;
+      savePlan(p => { sid = linked(p); const hit = sid && findSession(p, sid); if (hit) hit.w.sessions.splice(hit.i, 1); p.races.splice(i, 1); });
+      if (sid) forgetProgress([sid]);
+      render(); return toast(`${r.name} deleted.`);
+    }
+    if (v !== 'save') return;
+    const km = +f.km || 0, goal = f.goal.trim(), name = f.name.trim(), date = f.date;
+    const now = sessions();
+    const cleared = [], eased = [];
+    let sid;
+    savePlan(p => {
+      sid = isNew ? null : linked(p);
+      const old = sid && findSession(p, sid);
+      if (old) old.w.sessions.splice(old.i, 1);
+      sid = sid || newId('race');
+      // other sessions on race day go; the day before becomes an easy shake-out
+      for (const s of now) {
+        if (s.id === sid || s.kind === 'rest') continue;
+        if (s.date === date) { const hit = findSession(p, s.id); if (hit) { hit.w.sessions.splice(hit.i, 1); cleared.push(s.id); } }
+        else if (s.date === addDays(date, -1) && s.check && (s.check.pace || s.check.type === 'long')) {
+          const hit = findSession(p, s.id); if (hit) { Object.assign(hit.s, { title: 'Shake-out: 15–20 min easy + 4 strides', check: { type: 'easy' }, details: `Changed for ${name} tomorrow.` }); eased.push(s.id); }
+        }
+      }
+      const rp = km && goal ? parseTime(goal) / km : null;
+      weekFor(p, date).sessions.push({ id: sid, date, kind: 'race', title: `${name}${goal ? `: goal ${goal}${rp ? ` (${pace(rp)} /km)` : ''}` : ''}`, check: km ? { type: 'race', dist: Math.round(km * 1000) } : undefined, details: '' });
+      const entry = { name, date, distanceKm: km || null, goal, sid, ...(f.priority === 'B' ? { priority: 'B' } : {}) };
+      if (isNew) p.races.push(entry); else p.races[i] = entry;
+    });
+    forgetProgress([...cleared, ...eased, sid]);
+    render();
+    toast(`${name} is in your plan${cleared.length ? `; ${cleared.length} session${cleared.length > 1 ? 's' : ''} that day removed` : ''}${eased.length ? '; the day before is now an easy shake-out' : ''}.`);
+  });
+  dlg.showModal();
+}
+
+// Re-plan every week from next Monday around the upcoming races, keeping everything before it.
+function rebuildPlan() {
+  const old = D().plan, today = todayYmd();
+  const races = (old.races || []).filter(r => r.date >= today).map(r => ({ name: r.name, km: r.distanceKm || 0, date: r.date, time: r.goal || '', priority: r.priority === 'B' ? 'B' : 'A' }));
+  const r = generatePlan(D().profile, { races }, today);
+  if (!r.plan) return toast((r.errors || ['Couldn’t re-plan.']).join(' '));
+  const ns = r.plan.start;
+  if (!confirm(`Re-plan from ${fmtDay(ns, { weekday: 'long', day: 'numeric', month: 'short' })} to ${races[races.length - 1].name}? Sessions from then on are replaced; everything before stays as it is.`)) return;
+  const start = ns < old.start ? ns : old.start;
+  const keep = ns <= old.start ? [] : old.weeks.map(w => ({ n: w.n, phase: w.phase, focus: w.focus, sessions: w.sessions.filter(s => s.date < ns) })).filter(w => w.sessions.length);
+  const offset = Math.floor(daysBetween(start, ns) / 7);
+  const fresh = r.plan.weeks.map(w => ({ n: w.n + offset, phase: w.phase, focus: w.focus, sessions: w.sessions.map(({ id, ...x }) => x) }));
+  const res = normalisePlan({ name: old.name, start, easyCap: old.easyCap, races: old.races, weeks: [...keep, ...fresh] }, { source: 'generated' });
+  if (!res.plan) return toast((res.errors || []).join(' '));
+  const keepIds = new Set(allSessions(res.plan).map(s => s.id));
+  const gone = allSessions(old).filter(s => !keepIds.has(s.id) || s.date >= ns).map(s => s.id);
+  S.store.save({ plan: res.plan });
+  forgetProgress(gone);
+  render();
+  toast(`Re-planned from ${fmtDay(ns, { day: 'numeric', month: 'short' })}.${S.ic ? ' Send the next 14 days to your watch to update it.' : ''}`);
 }
 
 // ---------- actions ----------
@@ -626,7 +807,12 @@ document.addEventListener('click', async e => {
     case 'local': localStorage.setItem('splits.mode', 'local'); startUser({ uid: 'local' }, true); break;
     case 'leave-local': localStorage.removeItem('splits.mode'); location.reload(); break;
     case 'refresh': refresh(); break;
-    case 'move': openMove(id); break;
+    case 'move': case 'edit': openEditor(id); break;
+    case 'add-session': openEditor(null, b.dataset.date); break;
+    case 'add-race': openRace(null); break;
+    case 'edit-race': openRace(+b.dataset.i); break;
+    case 'rebuild': rebuildPlan(); break;
+    case 'rename': { const n = prompt('Plan name', D().plan.name); if (n && n.trim()) { savePlan(p => { p.name = n.trim().slice(0, 80); }); render(); } break; }
     case 'tick': { const t = { ...D().prog.ticks }; t[id] = !t[id]; if (!t[id]) delete t[id]; S.store.save({ prog: { ...D().prog, ticks: t } }); render(); break; }
     case 'send': sendToWatch(); break;
     case 'install': {

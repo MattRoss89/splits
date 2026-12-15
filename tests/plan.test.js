@@ -107,3 +107,14 @@ test('an eased session is 5 s/km slower and does not hold back the next one', ()
   assert.equal(r.results['w1-Tue-run'].status, 'miss');
   assert.equal(r.targets['w2-Tue-run'].pace, 235); // not held, because the miss was on an eased day
 });
+
+test('edited and added sessions keep their ids through a re-normalise', () => {
+  const n = normalisePlan({ name: 'x', start: '2027-01-04', weeks: [{ n: 1, sessions: [
+    { id: 'custom-abc', date: '2027-01-05', kind: 'run', title: 'Parkrun', check: 'easy' },
+    { date: '2027-01-05', kind: 'run', title: 'Easy', check: 'easy' },
+    { id: 'w1-Tue-run', date: '2027-01-05', kind: 'run', title: 'Reps' }] }] });
+  const ids = allSessions(n.plan).map(s => s.id);
+  assert.ok(ids.includes('custom-abc'));
+  assert.ok(ids.includes('w1-Tue-run'));
+  assert.equal(new Set(ids).size, 3);
+});

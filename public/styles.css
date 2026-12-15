@@ -193,3 +193,13 @@ input[type=date]{min-width:0;max-width:100%;-webkit-appearance:none;appearance:n
 .row-between{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .bbrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px}
 .bbrow input{width:110px;text-align:center}
+textarea{font:500 1rem var(--sans);padding:10px 12px;border:1px solid var(--rule);border-radius:9px;background:var(--bib);color:var(--ink);width:100%;resize:vertical}
+[hidden]{display:none!important}
+.racelist{list-style:none;margin:0;padding:0}
+.racelist li{display:grid;grid-template-columns:62px minmax(0,1fr) 32px;gap:10px;align-items:center;padding:8px 0;border-top:1px dotted var(--rule)}
+.racelist li:first-child{border-top:0}
+.racelist li b{display:block;font-weight:600}
+.racelist li small{color:var(--muted);font-size:.8rem}
+.racelist li.past{opacity:.55}
+.addsess{justify-self:start;margin-top:2px}
+.sheetdlg{max-height:90dvh;overflow:auto}

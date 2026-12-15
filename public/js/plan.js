@@ -68,7 +68,8 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   start = mondayOf(String(start).slice(0, 10));
 
   const outWeeks = new Map();
-  const seen = {};
+  const seen = {}, used = new Set();
+  const pending = new Set(weeks.flatMap(w => w.sessions || []).map(s => s.id).filter(x => typeof x === 'string'));
   weeks.forEach((w, wi) => {
     const n0 = +w.n || +w.week || wi + 1;
     (w.sessions || []).forEach((s, si) => {
@@ -90,9 +91,13 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
       let check = normCheck(s.check, errors, where);
       if (!check && kind === 'race') check = { type: 'race', dist: null };
       const day = DAYS[dayIndex(date)];
-      const base = `w${n}-${day}-${kind}`;
-      seen[base] = (seen[base] || 0) + 1;
-      const id = seen[base] > 1 ? `${base}-${seen[base]}` : base;
+      // sessions that already have an id (edited or kept on a rebuild) keep it, so their ticks and moves stay attached
+      let id = typeof s.id === 'string' && /^[\w-]{1,60}$/.test(s.id) && !used.has(s.id) ? s.id : null;
+      if (!id) {
+        const base = `w${n}-${day}-${kind}`;
+        do { seen[base] = (seen[base] || 0) + 1; id = seen[base] > 1 ? `${base}-${seen[base]}` : base; } while (used.has(id) || pending.has(id));
+      }
+      used.add(id);
       if (!outWeeks.has(n)) outWeeks.set(n, { n, phase: '', focus: '', sessions: [] });
       outWeeks.get(n).sessions.push({ id, date, kind, title, details: s.details ? String(s.details) : '', check });
     });
@@ -102,7 +107,7 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   const list = [...outWeeks.values()].sort((a, b) => a.n - b.n);
   list.forEach(w => w.sessions.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (!list.length) errors.push('No usable sessions found.');
-  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}), ...(typeof r.sid === 'string' ? { sid: r.sid } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
   // race sessions with no races list still count down
   if (!races.length) list.forEach(w => w.sessions.filter(s => s.kind === 'race').forEach(s => races.push({ name: s.title, date: s.date, distanceKm: s.check && s.check.dist ? s.check.dist / 1000 : null, goal: '' })));
   const plan = {
