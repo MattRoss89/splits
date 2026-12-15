@@ -28,7 +28,8 @@ async function boot() {
 async function startUser(u, local = false) {
   S.local = local;
   S.user = { uid: u.uid, name: u.displayName || '', email: u.email || '', photo: u.photoURL || '' };
-  S.store = createStore(u.uid, { local, onRemoteChange: () => render() });
+  // a synced copy can arrive from another device (or the server) still on an older plan version: upgrade it too
+  S.store = createStore(u.uid, { local, onRemoteChange: () => { migrate(); render(); } });
   renderLoading('Loading your plan…');
   await S.store.load();
   S.keys = loadKeys(u.uid);
