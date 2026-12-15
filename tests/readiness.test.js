@@ -43,3 +43,11 @@ test('luteal phase gives easy runs 3 bpm of leeway', () => {
   assert.equal(runChecks(ss, { acts, cap: 150 }, '2027-01-21').results.e.status, 'close');
   assert.equal(runChecks(ss, { acts, cap: 150, capFor: () => 153 }, '2027-01-21').results.e.status, 'hit');
 });
+
+test('Body Battery counts when intervals.icu sends it', () => {
+  const day = (bb) => readiness([...base, { date: '2027-01-29', restingHR: 50, hrv: 70, sleepHours: 7.5, sleepScore: 80, bodyBattery: bb }], '2027-01-29');
+  assert.equal(day(80).level, 0);
+  assert.equal(day(45).level, 1);
+  assert.equal(day(20).pts, 2);
+  assert.equal(day(80).bb, 80);
+});

@@ -73,6 +73,8 @@ export function client(keys) {
       return list.map(w => ({
         date: w.id, restingHR: w.restingHR || null, sleepHours: w.sleepSecs ? Math.round(w.sleepSecs / 360) / 10 : null,
         sleepScore: w.sleepScore || null, hrv: w.hrv || w.hrvSDNN || null, readiness: w.readiness || null,
+        // Body Battery: a native field if intervals.icu sends one, or a custom wellness field whose code mentions "battery"
+        bodyBattery: bodyBatteryOf(w),
         // cycle phase, if the athlete logs it in intervals.icu (PERIOD, FOLLICULAR, OVULATING, LUTEAL)
         phase: String(w.menstrualPhase || w.menstrualPhasePredicted || '').toLowerCase() || null,
       }));
@@ -87,6 +89,11 @@ export function client(keys) {
       return call(`/athlete/${ath}/events/bulk?upsert=true`, { method: 'POST', body: JSON.stringify(events) });
     },
   };
+}
+
+function bodyBatteryOf(w) {
+  for (const [k, v] of Object.entries(w || {})) if (/battery/i.test(k) && typeof v === 'number' && v >= 0 && v <= 100) return Math.round(v);
+  return null;
 }
 
 export const clearLapCache = () => Object.keys(localStorage).filter(k => k.startsWith(LAPS_PREFIX)).forEach(k => localStorage.removeItem(k));

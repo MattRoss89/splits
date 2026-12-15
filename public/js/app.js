@@ -398,6 +398,7 @@ function viewToday() {
   const stamp = rd ? `<div class="stamp ${['', 'warn', 'stop'][rd.level]}"><b>${['Ready', 'Go easy-ish', 'Swap to easy'][rd.level]}</b><dl>
     ${rd.rhr ? `<div><dt>Resting HR</dt><dd>${rd.rhr} / ${rd.base ?? '–'}</dd></div>` : ''}
     ${rd.hrv ? `<div><dt>HRV</dt><dd>${Math.round(rd.hrv)} / ${rd.hrvBase ? Math.round(rd.hrvBase) : '–'}</dd></div>` : ''}
+    ${rd.bb != null ? `<div><dt>Body Battery</dt><dd>${rd.bb}</dd></div>` : ''}
     ${rd.sleep != null || rd.sleepScore != null ? `<div><dt>Sleep</dt><dd>${rd.sleep != null ? rd.sleep + ' h' : ''}${rd.sleepScore != null ? ` · ${rd.sleepScore}` : ''}</dd></div>` : ''}
     ${ph && ph.phase ? `<div><dt>Cycle</dt><dd>${PHASE_LABEL[ph.phase]}${ph.day ? ' · day ' + ph.day : ''}</dd></div>` : ''}
     </dl>${rd.level >= 1 && swappable ? `<div class="actions left"><button class="btn small" data-act="swap" data-id="${swappable.id}">Swap to 30 min easy</button><button class="btn small" data-act="move-tomorrow" data-id="${swappable.id}">Move to tomorrow</button></div>` : ''}</div>` : '';
@@ -478,6 +479,7 @@ function viewProgress() {
   const keyOk = key.filter(s => results[s.id].status === 'hit').length;
   const w = S.wellness, last = n => w.filter(x => x.date > addDays(today, -n));
   const avg = (a, k) => { const v = a.map(x => x[k]).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const b7 = avg(last(7), 'bodyBattery');
   const r7 = avg(last(7), 'restingHR'), r28 = avg(last(28), 'restingHR'), s7 = avg(last(7), 'sleepHours');
   const row = (k, v, sub = '', cls = '') => `<div class="row"><dt>${k}</dt><dd class="${cls}">${v}${sub ? `<small>${sub}</small>` : ''}</dd></div>`;
   const recent = [...S.acts].sort((a, b) => (b.start || '').localeCompare(a.start || '')).slice(0, 10);
@@ -490,6 +492,7 @@ function viewProgress() {
   <section class="card"><h3>Recovery</h3><dl class="stats">
     ${row('Resting HR, 7 days', r7 ? Math.round(r7) + ' bpm' : '–', r28 ? `28-day ${Math.round(r28)}` : '', r7 && r28 && r7 - r28 >= 3 ? 'warn' : 'ok')}
     ${row('Sleep, 7 days', s7 ? s7.toFixed(1) + ' h' : '–', 'Aim for 7–9', s7 && s7 < 7 ? 'warn' : 'ok')}
+    ${row('Body Battery, 7 days', b7 != null ? Math.round(b7) : '–', b7 == null ? 'Not coming through from intervals.icu yet' : 'Morning level', b7 != null && b7 < 50 ? 'warn' : 'ok')}
   </dl></section>
   ${(plan.races || []).length ? `<section class="card"><h3>Races</h3><dl class="stats">${plan.races.map(r => row(esc(r.name), r.date < today ? 'Done' : daysBetween(today, r.date) + ' days', fmtDay(r.date, { day: 'numeric', month: 'short', year: 'numeric' }) + (r.goal ? ' · goal ' + esc(r.goal) : '') + (r.priority === 'B' ? ' · tune-up' : ''))).join('')}</dl></section>` : ''}
   <section class="card"><h3>Recent activities</h3><ul class="recent">${recent.map(a => `<li><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short' })}</span><span>${esc(actLabel(a))}</span><span class="mono">${a.avgHR ? a.avgHR + ' bpm' : ''}</span></li>`).join('') || '<li class="muted">No activities yet.</li>'}</ul></section>`;

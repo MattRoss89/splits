@@ -134,6 +134,11 @@ export function readiness(wellness, date = todayYmd(), { checkin = null, phase =
     else if ((h != null && h < 6.5) || (sc != null && sc < 60)) flag(1, `short or light sleep${h != null ? ` (${h} h${sc != null ? ', score ' + sc : ''})` : ` (score ${sc})`}`);
     else good.push(`${h != null ? h + ' h sleep' : 'sleep score ' + sc}`);
   }
+  if (w && w.bodyBattery != null) {
+    if (w.bodyBattery < 30) flag(2, `Body Battery only ${w.bodyBattery}`);
+    else if (w.bodyBattery < 50) flag(1, `Body Battery ${w.bodyBattery}`);
+    else good.push(`Body Battery ${w.bodyBattery}`);
+  }
   if (w && w.readiness != null && w.readiness < 40) flag(1, `readiness ${w.readiness} on your device`);
   if (checkin) {
     if (checkin.feel === 'rough') flag(1, 'you said you feel rough');
@@ -141,7 +146,7 @@ export function readiness(wellness, date = todayYmd(), { checkin = null, phase =
     if (checkin.symptoms === 'strong') flag(1, 'strong period symptoms');
   }
   const level = pts >= 3 ? 2 : pts >= 1 ? 1 : 0;
-  return { level, pts, flags, good, rhr: w && w.restingHR, base: rhrBase, sleep: w && w.sleepHours, sleepScore: w && w.sleepScore, hrv: w && w.hrv, hrvBase };
+  return { level, pts, flags, good, bb: w ? w.bodyBattery ?? null : null, rhr: w && w.restingHR, base: rhrBase, sleep: w && w.sleepHours, sleepScore: w && w.sleepScore, hrv: w && w.hrv, hrvBase };
 }
 
 // ---------- watch workouts (intervals.icu workout text) ----------
