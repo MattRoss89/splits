@@ -31,8 +31,11 @@ function normCheck(c, errs, where) {
   if (!CHECKS.includes(type)) { errs.push(`${where}: unknown check type "${c.type}"`); return null; }
   const out = { type };
   if (type === 'reps') {
-    out.n = +c.n || +c.reps; out.dist = +c.dist || +c.distance || +c.distance_m; out.pace = parsePace(c.pace); out.rest = c.rest || '90 s jog';
-    if (!out.n || !out.dist || !out.pace) { errs.push(`${where}: reps need n, dist (metres) and pace`); return null; }
+    out.n = +c.n || +c.reps; out.dist = +c.dist || +c.distance || +c.distance_m || null; out.pace = parsePace(c.pace); out.rest = c.rest || '90 s jog';
+    // a rep can be a distance (dist, metres) or a time (sec, seconds)
+    out.sec = !out.dist ? (+c.sec || +c.seconds || (+c.min_rep ? +c.min_rep * 60 : 0) || null) : null;
+    if (!out.dist) delete out.dist; if (!out.sec) delete out.sec;
+    if (!out.n || !(out.dist || out.sec) || !out.pace) { errs.push(`${where}: reps need n, a distance (metres) or time (seconds), and pace`); return null; }
   } else if (type === 'tempo') {
     out.min = +c.min || +c.minutes; out.pace = parsePace(c.pace); out.blocks = +c.blocks || 1;
     if (!out.min || !out.pace) { errs.push(`${where}: tempo needs min and pace`); return null; }
@@ -158,7 +161,7 @@ export function planFromCSV(text, name) {
     const week = +get(r, 'week') || 0;
     const s = { day: get(r, 'day'), date: get(r, 'date') || undefined, kind: get(r, 'kind') || 'run', title: get(r, 'title') || get(r, 'name'), details: get(r, 'details') };
     const ct = get(r, 'check').toLowerCase();
-    if (ct) s.check = { type: ct, n: get(r, 'reps'), dist: get(r, 'distance_m'), pace: get(r, 'pace'), min: get(r, 'minutes'), blocks: get(r, 'blocks'), rest: get(r, 'rest') || undefined };
+    if (ct) s.check = { type: ct, n: get(r, 'reps'), dist: get(r, 'distance_m'), sec: get(r, 'seconds'), pace: get(r, 'pace'), min: get(r, 'minutes'), blocks: get(r, 'blocks'), rest: get(r, 'rest') || undefined };
     if (!weeks.has(week)) weeks.set(week, { n: week || undefined, phase: '', focus: '', sessions: [] });
     const w = weeks.get(week);
     if (get(r, 'phase')) w.phase = get(r, 'phase');

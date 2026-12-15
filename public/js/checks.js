@@ -14,6 +14,7 @@ const isKey = s => s.check && (s.check.pace || s.check.type === 'tt' || s.check.
 
 export function workLaps(laps, c, tp) {
   const L = (laps || []).filter(l => l.distanceM > 50 && l.paceSecPerKm);
+  if (c.type === 'reps' && c.sec) return L.filter(l => Math.abs(l.durationSec - c.sec) <= Math.max(8, c.sec * 0.15) && l.paceSecPerKm < tp + 25);
   if (c.type === 'reps') {
     let w = L.filter(l => Math.abs(l.distanceM - c.dist) <= c.dist * 0.12 && l.paceSecPerKm < tp + 25);
     if (w.length < 2 && c.dist > 1000) { // auto-laps can split long reps: join back-to-back fast laps
@@ -176,7 +177,7 @@ export function workoutFor(s, targets, { cap, maxHR }) {
   const strides = (s.title.match(/(\d+) (?:× 20 s )?strides/) || [])[1];
   const tail = strides ? `\n\nStrides ${strides}x\n- Stride 20s 90-100% HR intensity=active\n- Recovery 60s ${REC}` : '';
   let d;
-  if (c && c.type === 'reps') d = `Warmup\n- 15m ${EASY}\n\nMain Set ${c.n}x\n- Rep ${distTxt(c.dist)} ${paceRange(tp.pace)} intensity=active\n- Recovery ${durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- 10m ${EASY}`;
+  if (c && c.type === 'reps') d = `Warmup\n- 15m ${EASY}\n\nMain Set ${c.n}x\n- Rep ${c.sec ? durTxt(c.sec) : distTxt(c.dist)} ${paceRange(tp.pace)} intensity=active\n- Recovery ${durTxt(secs(c.rest))} ${REC}\n\nCooldown\n- 10m ${EASY}`;
   else if (c && c.type === 'tempo') {
     const b = c.blocks || 1, each = Math.round(c.min / b);
     d = b > 1 ? `Warmup\n- 15m ${EASY}\n\nMain Set ${b}x\n- Tempo ${each}m ${paceRange(tp.pace)} intensity=active\n- Recovery 3m ${REC}\n\nCooldown\n- 10m ${EASY}`

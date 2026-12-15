@@ -118,3 +118,15 @@ test('edited and added sessions keep their ids through a re-normalise', () => {
   assert.ok(ids.includes('w1-Tue-run'));
   assert.equal(new Set(ids).size, 3);
 });
+
+test('timed reps (5 × 3 min) are checked by lap time', () => {
+  const plan = normalisePlan({ name: 't', start: '2027-01-04', weeks: [{ n: 1, sessions: [
+    { day: 'Tue', title: '5 × 3 min at {p}, 2 min jog', check: { type: 'reps', n: 5, sec: 180, pace: '3:55' } }] }] }).plan;
+  const ss = allSessions(plan);
+  assert.equal(ss[0].check.sec, 180);
+  const acts = [{ id: 'a', date: '2027-01-05', type: 'Run', distanceKm: 10 }];
+  const laps = { a: [{ distanceM: 3000, durationSec: 900, paceSecPerKm: 300 }, ...Array.from({ length: 5 }, () => [{ distanceM: 770, durationSec: 181, paceSecPerKm: 235 }, { distanceM: 330, durationSec: 120, paceSecPerKm: 364 }]).flat()] };
+  const r = runChecks(ss, { acts, laps, cap: 155 }, '2027-01-10');
+  assert.equal(r.results[ss[0].id].status, 'hit');
+  assert.match(workoutFor(ss[0], r.targets, { cap: 155, maxHR: 199 }).description, /Rep 3m /);
+});

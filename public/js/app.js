@@ -77,7 +77,7 @@ function sessions() {
       let title;
       if (c.type === 'reps') {
         c.n = Math.max(2, Math.round(c.n * 2 / 3));
-        title = `${c.n} × ${c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m'} at {p}, ${c.rest || 'jog between'} (eased from ${s.check.n})`;
+        title = `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')} at {p}, ${c.rest || 'jog between'} (eased from ${s.check.n})`;
       } else {
         c.min = Math.max(10, Math.round(c.min * 2 / 3));
         c.blocks = c.min >= 30 ? Math.min(c.blocks || 1, 2) : 1;
@@ -426,7 +426,7 @@ function viewToday() {
   if (!notes.length) notes.push(S.ic ? 'Sync your watch to see today’s readiness.' : 'Connect intervals.icu to have every run checked automatically.');
 
   const tp = main && targets[main.id], c = main && main.check;
-  const rows = c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m'}`], ['Recovery', c.rest]]
+  const rows = c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], c.sec ? ['Distance per rep', `about ${Math.round(c.sec / tp.pace * 1000 / 10) * 10} m`] : ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}`], ['Recovery', c.rest], ...(c.sec ? [['Laps', 'Press lap at the start and end of each rep']] : [])]
     : c && c.type === 'tempo' ? [['Pace', pace(tp.pace) + ' /km'], ['Time at pace', c.min + ' min' + (c.blocks > 1 ? ` in ${c.blocks} blocks` : '')], ['Feel', 'Short sentences']]
     : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${capFor(today)} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
   const sheet = rows.length ? `<div class="sheet">${rows.map(([k, v]) => `<div class="r"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>` : '';
@@ -620,7 +620,8 @@ function openEditor(id, newDate) {
     <div class="row2">${field('Date', `<input type="date" name="date" value="${date}" min="${plan.start}">`, !isNew && cur.date !== cur.date0 ? `Planned for ${fmtDay(cur.date0, { weekday: 'short', day: 'numeric', month: 'short' })}` : '')}${field('Type', `<select name="kind">${opt(KIND_LABELS, raw.kind)}</select>`)}</div>
     ${field('What to do', `<input name="title" value="${esc(raw.title)}" placeholder="e.g. 6 × 800 m at {p}, 75 s jog">`, 'Write {p} where the target pace should show.')}
     ${field('How it’s checked', `<select name="check">${opt(CHECK_LABELS, c.type || '')}</select>`)}
-    <div class="row2" data-for="reps">${field('Reps', num('n', c.n || ''))}${field('Rep distance (m)', num('dist', c.type === 'reps' ? c.dist || '' : ''))}</div>
+    <div class="row2" data-for="reps">${field('Reps', num('n', c.n || ''))}${field('Rep distance (m)', num('dist', c.type === 'reps' ? c.dist || '' : ''), 'Or leave blank and give a time.')}</div>
+    <div data-for="reps">${field('Or rep time (seconds)', num('sec', c.type === 'reps' ? c.sec || '' : '', 'placeholder="e.g. 180 for 3 min"'), 'For reps like 5 × 3 min.')}</div>
     <div class="row2" data-for="reps tempo">${field('Pace per km', `<input name="pace" value="${c.pace ? pace(c.pace) : ''}" placeholder="4:05" inputmode="numeric">`)}<span data-for="reps">${field('Recovery', `<input name="rest" value="${esc(c.rest || '')}" placeholder="90 s jog">`)}</span><span data-for="tempo">${field('Minutes at pace', num('min', c.min || ''))}</span></div>
     <div data-for="tempo">${field('Blocks', num('blocks', c.blocks || 1, 'min="1" max="6"'), 'For example 2 for 2 × 15 min.')}</div>
     <div data-for="tt race">${field('Distance (m)', num('rdist', (c.type === 'tt' || c.type === 'race') ? c.dist || '' : ''))}</div>
@@ -672,14 +673,14 @@ function validate(form) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date.value)) return 'Choose a date.';
   if (form.date.value < D().plan.start) return 'The date is before your plan starts.';
   const t = form.check.value;
-  if (t === 'reps' && !(+form.n.value > 0 && +form.dist.value > 0 && parsePace(form.pace.value))) return 'Intervals need the number of reps, the rep distance and a pace like 4:05.';
+  if (t === 'reps' && !(+form.n.value > 0 && (+form.dist.value > 0 || +form.sec.value > 0) && parsePace(form.pace.value))) return 'Intervals need the number of reps, a rep distance or rep time, and a pace like 4:05.';
   if (t === 'tempo' && !(+form.min.value > 0 && parsePace(form.pace.value))) return 'A tempo needs the minutes at pace and a pace like 4:20.';
   return '';
 }
 function checkFrom(f) {
   const t = f.check;
   if (!t) return null;
-  if (t === 'reps') return { type: 'reps', n: +f.n, dist: +f.dist, pace: parsePace(f.pace), rest: f.rest.trim() || '90 s jog', cat: 'int' };
+  if (t === 'reps') return { type: 'reps', n: +f.n, ...(+f.dist > 0 ? { dist: +f.dist } : { sec: +f.sec }), pace: parsePace(f.pace), rest: f.rest.trim() || '90 s jog', cat: 'int' };
   if (t === 'tempo') return { type: 'tempo', min: +f.min, pace: parsePace(f.pace), blocks: Math.max(1, +f.blocks || 1), cat: 'tempo' };
   if (t === 'tt' || t === 'race') return { type: t, dist: +f.rdist || null };
   return { type: t };
