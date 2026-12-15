@@ -217,8 +217,23 @@ function renderOnboarding() {
     </form>`;
   } else if (o.step === 'intervals') {
     body = `<h2>Connect your watch</h2>
-    <p class="muted">Splits reads your runs, laps, resting heart rate and sleep from <b>intervals.icu</b>, which syncs them from Garmin Connect. It also sends planned workouts back to your watch.</p>
-    <ol class="steps"><li>Sign up free at intervals.icu and connect Garmin under <b>Settings → Connections</b>. Turn on uploading planned workouts to Garmin.</li><li>In intervals.icu, open <b>Settings → Developer Settings</b> and copy your <b>API key</b> and <b>athlete ID</b>.</li></ol>
+    <p class="muted">Splits gets your Garmin data through <b>intervals.icu</b>, a free training site that Garmin syncs with. From it Splits reads your runs, laps, resting heart rate, HRV and sleep, and through it Splits puts planned workouts on your watch. Setting it up takes about five minutes, once.</p>
+    <ol class="setup">
+      <li><b>Create a free intervals.icu account.</b> Go to <a href="https://intervals.icu" target="_blank" rel="noopener">intervals.icu</a> and sign up. You don't need a paid plan.</li>
+      <li><b>Link Garmin, for your runs and health data.</b> In intervals.icu open <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Settings</a>, find <b>Garmin Connect</b> and click <b>Connect</b>. Sign in to Garmin and allow everything it asks for, including sleep and daily health. That is what lets Splits see your resting heart rate, HRV and sleep.</li>
+      <li><b>Turn on "Upload planned workouts".</b> On the same Settings page, switch on <b>Upload planned workouts</b> for Garmin, set to <b>All</b> (not only Indoor or Outdoor). Garmin asks you to approve this separately; approve it. This is how workouts reach your watch.</li>
+      <li><b>Wait for the first sync.</b> Within a few minutes your recent Garmin runs appear in the intervals.icu calendar. If they don't, open Garmin Connect on your phone and sync your watch.</li>
+      <li><b>Copy your API key and athlete ID.</b> At the bottom of <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Settings</a>, under <b>Developer Settings</b>, your <b>Athlete ID</b> is shown; it starts with <b>i</b>, e.g. i123456. Next to <b>API Key</b> click <b>(view)</b>, then <b>Generate</b> if there's no key yet, and copy it.</li>
+      <li><b>Paste both below.</b></li>
+    </ol>
+    <details class="help"><summary>Something not working?</summary>
+      <ul>
+        <li><b>"Didn't accept the API key"</b>: copy the key again with no spaces, or generate a new one. The athlete ID can be left blank.</li>
+        <li><b>No runs showing</b>: check that intervals.icu shows your runs in its calendar first. If not, disconnect and reconnect Garmin in its Settings.</li>
+        <li><b>Workouts not reaching the watch</b>: Garmin treats run sync and workout upload as two separate links. Disconnect and reconnect <b>Upload planned workouts</b>, then sync your watch with Garmin Connect. intervals.icu sends about the next week of workouts at a time.</li>
+        <li><b>Your key is private</b>: anyone with it can read your training data. Splits keeps it only on this device. If it leaks, generate a new one in intervals.icu.</li>
+      </ul>
+    </details>
     <form class="form" data-form="intervals">
       ${field('API key', `<input name="apiKey" value="${esc(o.keys.apiKey)}" autocomplete="off" autocapitalize="off" spellcheck="false">`)}
       ${field('Athlete ID', `<input name="athleteId" value="${esc(o.keys.athleteId)}" placeholder="e.g. i123456" autocapitalize="off" spellcheck="false">`, 'Starts with i. Leave blank to use the key\'s own athlete.')}
