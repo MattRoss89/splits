@@ -1,5 +1,5 @@
 import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
-import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES } from './plan.js';
+import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
@@ -35,9 +35,24 @@ async function startUser(u, local = false) {
   S.cycle = loadCycle(u.uid);
   S.ic = client(S.keys);
   try { const c = JSON.parse(localStorage.getItem('splits.data.' + u.uid) || 'null'); if (c) { S.acts = c.acts || []; S.wellness = c.wellness || []; S.sync.at = c.at || null; } } catch (e) {}
+  migrate();
   const d = S.store.data;
   if (!d.profile || !d.plan) startOnboarding(d.profile ? 'plan' : 'about');
   else { render(); refresh(); }
+}
+
+// Bring older saved plans up to date when the app opens. Bump PLAN_VERSION with each upgrade below.
+const PLAN_VERSION = 2;
+function migrate() {
+  const plan = D().plan;
+  if (!plan || (plan.version || 1) >= PLAN_VERSION) return;
+  const p = JSON.parse(JSON.stringify(plan));
+  let added = 0;
+  // v2: every run has a check; work out any missing ones from the description
+  for (const w of p.weeks) for (const x of w.sessions) if (x.kind === 'run' && !x.check) { const c = inferCheck(x.title); if (c) { x.check = c; added++; } }
+  p.version = PLAN_VERSION;
+  S.store.save({ plan: p });
+  if (added) setTimeout(() => toast(`Plan updated: ${added} run${added > 1 ? 's' : ''} now ${added > 1 ? 'have' : 'has'} a check.`), 800);
 }
 
 window.addEventListener('hashchange', () => { S.view = location.hash.replace('#/', '') || 'today'; S.planScrolled = false; window.scrollTo(0, 0); if (!S.ob) render(); });
@@ -58,7 +73,9 @@ function saveCycleData(c) {
 }
 const wDay = date => S.wellness.find(w => w.date === date) || null;
 const phase = date => phaseOn(date, cycle(), wDay(date));
-const capFor = date => cap() + capAllowance(phase(date));
+// long runs may have their own, higher cap (they drift up over time); everything else uses the easy cap
+const longCap = () => (D().profile && D().profile.longCap) || (D().plan && D().plan.longCap) || null;
+const capFor = (date, type) => (type === 'long' && longCap() ? longCap() : cap()) + capAllowance(phase(date));
 const checkinFor = date => {
   const c = { ...(D().prog.checkins[date] || {}) }, cy = cycle();
   if (cy && cy.log && cy.log[date]) c.symptoms = cy.log[date];
@@ -72,12 +89,15 @@ function sessions() {
     const x = { ...s, date0: s.date, date: prog.moves[s.id] || s.date };
     // swapped to an easy run on a low-readiness day
     // eased on a low-readiness day: about a third less work, 5 s/km slower (the pace is adjusted in runChecks)
-    if ((prog.eases || {})[s.id] && !prog.swaps[s.id] && s.check && (s.check.type === 'reps' || s.check.type === 'tempo')) {
+    if ((prog.eases || {})[s.id] && !prog.swaps[s.id] && s.check && (s.check.type === 'reps' || s.check.type === 'tempo' || s.check.type === 'prog')) {
       const c = { ...s.check };
       let title;
-      if (c.type === 'reps') {
+      if (c.type === 'prog') {
+        c.km = Math.round(c.km * 0.8); c.fast = Math.max(1, Math.round(c.fast * 2 / 3)); c.after = Math.min(c.after || 0, 2);
+        title = `Long run ${c.km} km, ${c.fast} km of it at {p}, the rest easy (eased from ${s.check.km} km)`;
+      } else if (c.type === 'reps') {
         c.n = Math.max(2, Math.round(c.n * 2 / 3));
-        title = `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')} at {p}, ${c.rest || 'jog between'} (eased from ${s.check.n})`;
+        title = `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}${c.pace ? ' at {p}' : ' by effort'}, ${c.rest || 'jog between'} (eased from ${s.check.n})`;
       } else {
         c.min = Math.max(10, Math.round(c.min * 2 / 3));
         c.blocks = c.min >= 30 ? Math.min(c.blocks || 1, 2) : 1;
@@ -124,7 +144,7 @@ function warmLaps() {
 function toast(msg) { S.toast = msg; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = null; render(); }, 3200); }
 const statusWord = { hit: '✓ On target.', close: '≈ Close.', miss: '✗ Off target.', done: 'Done.' };
 const kindWord = s => !s ? 'Rest' : s.kind === 'strength' ? 'Strength' : s.kind === 'rest' ? 'Rest' : s.kind === 'race' ? 'Race day' : s.kind === 'hybrid' ? 'Hybrid'
-  : s.check && s.check.type === 'reps' ? 'Intervals' : s.check && s.check.type === 'tempo' ? 'Tempo' : s.check && s.check.type === 'tt' ? 'Time trial' : s.check && s.check.type === 'long' ? 'Long run' : s.check && s.check.type === 'easy' ? 'Easy' : 'Run';
+  : s.check && s.check.type === 'reps' ? (/hill/i.test(s.title) ? 'Hills' : 'Intervals') : s.check && s.check.type === 'prog' ? 'Long run' : s.check && s.check.type === 'tempo' ? 'Tempo' : s.check && s.check.type === 'tt' ? 'Time trial' : s.check && s.check.type === 'long' ? 'Long run' : s.check && s.check.type === 'easy' ? 'Easy' : 'Run';
 const weekOf = date => { const p = D().plan; return p ? Math.floor(daysBetween(p.start, date) / 7) + 1 : 0; };
 
 function shell(body) {
@@ -350,7 +370,14 @@ function startPlan() {
   const p = S.ob.result.plan;
   const profile = { ...D().profile };
   if (p.easyCap) { profile.easyCap = p.easyCap; profile.easyCapSet = true; }
-  S.store.save({ plan: p, profile, prog: { moves: {}, ticks: {}, swaps: {}, eases: {}, checkins: D().prog.checkins || {} } });
+  if (p.longCap) profile.longCap = p.longCap;
+  // keep ticks and moves for sessions that are still in the new plan on the same day (same id), drop the rest
+  const old = D().plan ? new Map(allSessions(D().plan).map(x => [x.id, x.date])) : new Map();
+  const same = new Set(allSessions(p).filter(x => old.get(x.id) === x.date).map(x => x.id));
+  const prog = {};
+  for (const k of ['moves', 'ticks', 'swaps', 'eases']) prog[k] = Object.fromEntries(Object.entries(D().prog[k] || {}).filter(([id]) => same.has(id)));
+  p.version = PLAN_VERSION;
+  S.store.save({ plan: p, profile, prog: { ...prog, checkins: D().prog.checkins || {} } });
   S.ob = null; S.view = 'today'; location.hash = '#/today';
   render(); refresh();
   toast('Plan started.');
@@ -427,9 +454,11 @@ function viewToday() {
   if (!notes.length) notes.push(S.ic ? 'Sync your watch to see today’s readiness.' : 'Connect intervals.icu to have every run checked automatically.');
 
   const tp = main && targets[main.id], c = main && main.check;
-  const rows = c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], c.sec ? ['Distance per rep', `about ${Math.round(c.sec / tp.pace * 1000 / 10) * 10} m`] : ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}`], ['Recovery', c.rest], ...(c.sec ? [['Laps', 'Press lap at the start and end of each rep']] : [])]
+  const rows = c && c.type === 'reps' && !c.pace ? [['Effort', 'Hard, 8 out of 10: by feel, not pace'], ['Reps', `${c.n} × ${c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min'}`], ['Recovery', c.rest || 'jog back'], ['Laps', 'Press lap at the start and end of each rep']]
+    : c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], c.sec ? ['Distance per rep', `about ${Math.round(c.sec / tp.pace * 1000 / 10) * 10} m`] : ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}`], ['Recovery', c.rest], ...(c.sec ? [['Laps', 'Press lap at the start and end of each rep']] : [])]
     : c && c.type === 'tempo' ? [['Pace', pace(tp.pace) + ' /km'], ['Time at pace', c.min + ' min' + (c.blocks > 1 ? ` in ${c.blocks} blocks` : '')], ['Feel', 'Short sentences']]
-    : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${capFor(today)} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
+    : c && c.type === 'prog' ? [['Distance', `${c.km} km`], ['Faster part', `${(c.blocks || 1) > 1 ? c.blocks + ' × ' : ''}${c.fast} km at ${pace(tp.pace)} /km`], ['The rest', `easy, under ${capFor(today, 'long')} bpm`]]
+    : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${capFor(today, c.type)} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
   const sheet = rows.length ? `<div class="sheet">${rows.map(([k, v]) => `<div class="r"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>` : '';
   const others = tdy.filter(s => s !== main && s.kind !== 'rest');
 
@@ -497,7 +526,7 @@ function viewPlan() {
       const r = results[s.id] || { status: 'none' }, auto = r.status !== 'none', moved = s.date !== s.date0;
       const box = s.kind === 'rest' ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
       return `<li class="${s.kind}${s.date === today ? ' today' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
-        <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
+        <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date, s.check.type)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
         <button class="icon" data-act="edit" data-id="${s.id}" aria-label="Edit or move">⋯</button></li>`;
     }).join('');
     const work = list.filter(s => s.kind !== 'rest');
@@ -557,7 +586,7 @@ function viewSettings() {
   <section class="card"><h3>Heart rate</h3>
     <form class="form" data-form="hr">
       <div class="row2">${field('Resting HR', num('restHR', p.restHR || ''))}${field('Max HR', num('maxHR', p.maxHR || '', `placeholder="${maxFromAge(p.age, p.sex) || ''}"`))}</div>
-      ${field('Easy-run cap (bpm)', num('easyCap', cap()), `Easy and long runs are checked against this. 70% of your heart rate reserve is ${computedCap} bpm.`)}
+      <div class="row2">${field('Easy-run cap (bpm)', num('easyCap', cap()), `70% of your heart rate reserve is ${computedCap} bpm.`)}${field('Long-run cap (bpm)', num('longCap', longCap() || '', 'placeholder="Same as easy"'), 'Long runs drift up; blank uses the easy cap.')}</div>
       <div class="actions left"><button class="btn primary">Save</button></div>
     </form></section>
   ${p.sex === 'female' ? `<section class="card"><h3>Cycle</h3><form class="form" data-form="cycle">${cycleFields(cycleForm()).replace('<fieldset class="racerow"><legend>Cycle (optional)</legend>', '<div class="form">').replace('</fieldset>', '</div>')}<div class="actions left"><button class="btn primary">Save</button></div></form></section>` : ''}
@@ -604,7 +633,7 @@ function forgetProgress(ids) {
 }
 const newId = prefix => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 const KIND_LABELS = [['run', 'Run'], ['strength', 'Strength'], ['hybrid', 'Hybrid / gym'], ['race', 'Race'], ['rest', 'Rest']];
-const CHECK_LABELS = [['', 'No check'], ['easy', 'Easy run (heart rate cap)'], ['long', 'Long run (heart rate cap)'], ['reps', 'Intervals (reps at a pace)'], ['tempo', 'Tempo (minutes at a pace)'], ['tt', 'Time trial'], ['race', 'Race']];
+const CHECK_LABELS = [['', 'No check'], ['easy', 'Easy run (heart rate cap)'], ['long', 'Long run (heart rate cap)'], ['prog', 'Long run with a faster section'], ['reps', 'Intervals or hill reps'], ['tempo', 'Tempo (minutes at a pace)'], ['tt', 'Time trial'], ['race', 'Race']];
 
 function openEditor(id, newDate) {
   const plan = D().plan, isNew = !id;
@@ -623,7 +652,9 @@ function openEditor(id, newDate) {
     ${field('How it’s checked', `<select name="check">${opt(CHECK_LABELS, c.type || '')}</select>`)}
     <div class="row2" data-for="reps">${field('Reps', num('n', c.n || ''))}${field('Rep distance (m)', num('dist', c.type === 'reps' ? c.dist || '' : ''), 'Or leave blank and give a time.')}</div>
     <div data-for="reps">${field('Or rep time (seconds)', num('sec', c.type === 'reps' ? c.sec || '' : '', 'placeholder="e.g. 180 for 3 min"'), 'For reps like 5 × 3 min.')}</div>
-    <div class="row2" data-for="reps tempo">${field('Pace per km', `<input name="pace" value="${c.pace ? pace(c.pace) : ''}" placeholder="4:05" inputmode="numeric">`)}<span data-for="reps">${field('Recovery', `<input name="rest" value="${esc(c.rest || '')}" placeholder="90 s jog">`)}</span><span data-for="tempo">${field('Minutes at pace', num('min', c.min || ''))}</span></div>
+    <div class="row2" data-for="prog">${field('Total km', num('km', c.km || ''))}${field('Fast km (per block)', num('fast', c.fast || ''))}</div>
+    <div class="row2" data-for="prog">${field('Blocks', num('pblocks', c.blocks || 1, 'min="1" max="6"'), 'With 1 km easy between.')}${field('Easy km at the end', num('after', c.after || 0, 'min="0"'))}</div>
+    <div class="row2" data-for="reps tempo prog">${field('Pace per km', `<input name="pace" value="${c.pace ? pace(c.pace) : ''}" placeholder="4:05" inputmode="numeric">`, 'Leave blank for timed reps run by effort, like hill reps.')}<span data-for="reps">${field('Recovery', `<input name="rest" value="${esc(c.rest || '')}" placeholder="90 s jog">`)}</span><span data-for="tempo">${field('Minutes at pace', num('min', c.min || ''))}</span></div>
     <div data-for="tempo">${field('Blocks', num('blocks', c.blocks || 1, 'min="1" max="6"'), 'For example 2 for 2 × 15 min.')}</div>
     <div data-for="tt race">${field('Distance (m)', num('rdist', (c.type === 'tt' || c.type === 'race') ? c.dist || '' : ''))}</div>
     ${field('Notes', `<textarea name="details" rows="2">${esc(raw.details || '')}</textarea>`)}
@@ -674,14 +705,17 @@ function validate(form) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date.value)) return 'Choose a date.';
   if (form.date.value < D().plan.start) return 'The date is before your plan starts.';
   const t = form.check.value;
-  if (t === 'reps' && !(+form.n.value > 0 && (+form.dist.value > 0 || +form.sec.value > 0) && parsePace(form.pace.value))) return 'Intervals need the number of reps, a rep distance or rep time, and a pace like 4:05.';
+  if (t === 'reps' && !(+form.n.value > 0 && (+form.dist.value > 0 || +form.sec.value > 0))) return 'Intervals need the number of reps and a rep distance or rep time.';
+  if (t === 'reps' && +form.dist.value > 0 && !parsePace(form.pace.value)) return 'Reps by distance need a pace like 4:05. Timed reps can be by effort.';
+  if (t === 'prog' && !(+form.km.value > 0 && +form.fast.value > 0 && parsePace(form.pace.value))) return 'Give the total km, the fast km and a pace like 4:20.';
   if (t === 'tempo' && !(+form.min.value > 0 && parsePace(form.pace.value))) return 'A tempo needs the minutes at pace and a pace like 4:20.';
   return '';
 }
 function checkFrom(f) {
   const t = f.check;
   if (!t) return null;
-  if (t === 'reps') return { type: 'reps', n: +f.n, ...(+f.dist > 0 ? { dist: +f.dist } : { sec: +f.sec }), pace: parsePace(f.pace), rest: f.rest.trim() || '90 s jog', cat: 'int' };
+  if (t === 'reps') { const pc = parsePace(f.pace); return { type: 'reps', n: +f.n, ...(+f.dist > 0 ? { dist: +f.dist } : { sec: +f.sec }), ...(pc ? { pace: pc } : {}), rest: f.rest.trim() || '90 s jog', cat: 'int' }; }
+  if (t === 'prog') return { type: 'prog', km: +f.km, fast: +f.fast, pace: parsePace(f.pace), blocks: Math.max(1, +f.pblocks || 1), gap: 1, after: +f.after || 0 };
   if (t === 'tempo') return { type: 'tempo', min: +f.min, pace: parsePace(f.pace), blocks: Math.max(1, +f.blocks || 1), cat: 'tempo' };
   if (t === 'tt' || t === 'race') return { type: t, dist: +f.rdist || null };
   return { type: t };
@@ -786,11 +820,18 @@ async function sendToWatch() {
   const { ss, results, targets } = computed();
   const today = todayYmd(), end = addDays(today, 13);
   const p = D().profile || {};
-  const list = ss.filter(s => s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR() })).filter(Boolean);
-  if (!list.length) return toast('Nothing left to send in the next 14 days.');
+  const list = ss.filter(s => s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap() })).filter(Boolean);
   toast(`Sending ${list.length} sessions…`);
-  try { await S.ic.upsertWorkouts(list); toast(`Sent ${list.length} sessions. They reach your watch at its next Garmin sync.`); }
-  catch (e) { toast('Couldn’t send: ' + e.message); }
+  try {
+    if (list.length) await S.ic.upsertWorkouts(list);
+    // remove workouts Splits sent earlier that no longer match the plan (deleted, moved, swapped to rest)
+    const keep = new Map(ss.filter(s => s.date >= today && s.date <= end && s.kind !== 'rest').map(s => [s.id, s.date]));
+    let removed = 0;
+    for (const e of await S.ic.splitsWorkouts(today, end).catch(() => [])) {
+      if (keep.get(e.id) !== e.date) { try { await S.ic.deleteEvent(e.eventId); removed++; } catch (err) {} }
+    }
+    toast(`Sent ${list.length} session${list.length === 1 ? '' : 's'}${removed ? ` and removed ${removed} that ${removed === 1 ? 'is' : 'are'} no longer in your plan` : ''}. Your watch gets them at its next Garmin sync.`);
+  } catch (e) { toast('Couldn’t send: ' + e.message); }
 }
 
 function download(name, text, type = 'application/json') {
@@ -898,6 +939,7 @@ document.addEventListener('submit', e => {
     const d = formData(f), p = { ...D().profile, restHR: +d.restHR || null, maxHR: +d.maxHR || null };
     const c = +d.easyCap;
     if (c >= 100 && c <= 200) { p.easyCap = c; p.easyCapSet = c !== easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age, p.sex)); }
+    const lc = +d.longCap; if (lc >= 100 && lc <= 210) p.longCap = lc; else delete p.longCap;
     S.store.save({ profile: p }); render(); toast('Saved.');
     return;
   }

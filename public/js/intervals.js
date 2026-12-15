@@ -80,6 +80,14 @@ export function client(keys) {
       }));
     },
 
+    // Planned workouts that Splits put on the calendar (external_id "splits-…") between two dates
+    async splitsWorkouts(oldest, newest) {
+      const list = await call(`/athlete/${ath}/events?oldest=${oldest}&newest=${newest}&category=WORKOUT`) || [];
+      return list.filter(e => e && String(e.external_id || '').startsWith('splits-'))
+        .map(e => ({ eventId: e.id, id: String(e.external_id).slice(7), date: String(e.start_date_local || '').slice(0, 10) }));
+    },
+    async deleteEvent(eventId) { return call(`/athlete/${ath}/events/${encodeURIComponent(eventId)}`, { method: 'DELETE' }); },
+
     // Create or update planned workouts. external_id makes a resend update the same workout, even after a move.
     async upsertWorkouts(workouts) {
       const events = workouts.map(w => ({

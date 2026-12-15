@@ -130,3 +130,37 @@ test('timed reps (5 × 3 min) are checked by lap time', () => {
   assert.equal(r.results[ss[0].id].status, 'hit');
   assert.match(workoutFor(ss[0], r.targets, { cap: 155, maxHR: 199 }).description, /Rep 3m /);
 });
+
+test('every run gets a check from its description when the plan has none', async () => {
+  const { inferCheck } = await import('../public/js/plan.js');
+  const t = s => inferCheck(s);
+  assert.deepEqual(t('6 × 800 m at 3:50, 75 s jog'), { type: 'reps', n: 6, dist: 800, pace: 230, rest: '75 s jog', cat: 'int' });
+  assert.equal(t('Hill reps: 5 × 3 min uphill hard, jog back down').sec, 180);
+  assert.equal(t('Hill reps: 5 × 3 min uphill hard, jog back down').pace, undefined);
+  assert.deepEqual(t('Long run 20 km on hills, last 5 km at 4:20–4:25 (Bay to Bay pace)'), { type: 'prog', km: 20, fast: 5, pace: 263, blocks: 1, gap: 1, after: 0 });
+  assert.deepEqual(t('Long run 22 km on hills, km 11–16 at 4:20–4:25'), { type: 'prog', km: 22, fast: 6, pace: 263, blocks: 1, gap: 1, after: 6 });
+  assert.equal(t('Tempo 25 min at 4:05').min, 25);
+  assert.equal(t('5 km steady at 4:30, then easy').type, 'tempo');
+  assert.equal(t('Long run 18 km easy, hilly route').type, 'long');
+  assert.equal(t('Easy run 45 min + roll').type, 'easy');
+  assert.equal(t('Parkrun at tempo effort').type, 'tt');
+  const n = normalisePlan({ name: 'x', start: '2027-01-04', weeks: [{ n: 1, sessions: [{ day: 'Tue', title: 'Hill reps: 6 × 3 min uphill hard, jog back down' }, { day: 'Thu', title: 'Something odd' }] }] });
+  assert.equal(allSessions(n.plan)[0].check.type, 'reps');
+  assert.ok(n.warnings.some(w => /worked/.test(w)) && n.warnings.some(w => /Something odd/.test(w)));
+});
+
+test('hill reps by effort pick the hardest laps; long runs with a fast finish are checked on the fast km', () => {
+  const plan = normalisePlan({ name: 't', start: '2027-01-04', weeks: [{ n: 1, sessions: [
+    { day: 'Tue', title: 'Hills', check: { type: 'reps', n: 3, sec: 180, rest: 'jog back down' } },
+    { day: 'Sat', title: 'Long', check: { type: 'prog', km: 20, fast: 5, pace: '4:22' } }] }] }).plan;
+  const ss = allSessions(plan);
+  const acts = [{ id: 'h', date: '2027-01-05', type: 'Run', distanceKm: 8 }, { id: 'l', date: '2027-01-09', type: 'Run', distanceKm: 20.1 }];
+  const hillLaps = Array.from({ length: 3 }, () => [{ distanceM: 600, durationSec: 180, paceSecPerKm: 300, avgHR: 172 }, { distanceM: 600, durationSec: 175, paceSecPerKm: 292, avgHR: 140 }]).flat();
+  const longLaps = [...Array.from({ length: 15 }, () => ({ distanceM: 1000, durationSec: 320, paceSecPerKm: 320 })), ...Array.from({ length: 5 }, () => ({ distanceM: 1000, durationSec: 261, paceSecPerKm: 261 }))];
+  const r = runChecks(ss, { acts, laps: { h: hillLaps, l: longLaps }, cap: 150 }, '2027-01-10');
+  assert.equal(r.results[ss[0].id].status, 'hit');
+  assert.match(r.results[ss[0].id].line, /avg HR 172/);
+  assert.equal(r.results[ss[1].id].status, 'hit');
+  assert.match(workoutFor(ss[1], r.targets, { cap: 150, maxHR: 199 }).description, /^- 15km .*\n\n- 5km 4:19\/km-4:25\/km Pace/);
+  assert.match(workoutFor(ss[0], r.targets, { cap: 150, maxHR: 199 }).description, /Rep 3m 8\d-9\d% HR/);
+});

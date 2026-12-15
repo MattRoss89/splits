@@ -13,7 +13,7 @@
 import { DAYS, ymd, parseYmd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, parsePace, parseTime, riegel, pace, clamp } from './util.js';
 
 const KINDS = ['run', 'strength', 'hybrid', 'rest', 'race'];
-const CHECKS = ['easy', 'long', 'reps', 'tempo', 'tt', 'race'];
+const CHECKS = ['easy', 'long', 'reps', 'tempo', 'tt', 'race', 'prog'];
 const KIND_ALIASES = { r: 'run', s: 'strength', x: 'hybrid', gym: 'hybrid', cross: 'hybrid', off: 'rest' };
 
 function normDay(d) {
@@ -35,16 +35,56 @@ function normCheck(c, errs, where) {
     // a rep can be a distance (dist, metres) or a time (sec, seconds)
     out.sec = !out.dist ? (+c.sec || +c.seconds || (+c.min_rep ? +c.min_rep * 60 : 0) || null) : null;
     if (!out.dist) delete out.dist; if (!out.sec) delete out.sec;
-    if (!out.n || !(out.dist || out.sec) || !out.pace) { errs.push(`${where}: reps need n, a distance (metres) or time (seconds), and pace`); return null; }
+    // timed reps may be run by effort (hill reps): no pace needed
+    if (!out.pace) { delete out.pace; if (!out.sec) { errs.push(`${where}: reps by distance need a pace`); return null; } }
+    if (!out.n || !(out.dist || out.sec)) { errs.push(`${where}: reps need n and a distance (metres) or time (seconds)`); return null; }
   } else if (type === 'tempo') {
     out.min = +c.min || +c.minutes; out.pace = parsePace(c.pace); out.blocks = +c.blocks || 1;
     if (!out.min || !out.pace) { errs.push(`${where}: tempo needs min and pace`); return null; }
   } else if (type === 'tt' || type === 'race') {
     out.dist = +c.dist || +c.distance || +c.distance_m || null;
+  } else if (type === 'prog') {
+    // a long run with faster section(s): km in total, `fast` km per block at pace, `blocks` blocks with `gap` km easy between, `after` km easy at the end
+    out.km = +c.km; out.fast = +c.fast; out.pace = parsePace(c.pace); out.blocks = +c.blocks || 1; out.gap = c.gap != null ? +c.gap : 1; out.after = +c.after || 0;
+    if (!out.km || !out.fast || !out.pace) { errs.push(`${where}: a long run with a fast section needs km, fast (km) and pace`); return null; }
   }
   out.cat = type === 'reps' ? (c.cat || 'int') : type === 'tempo' ? 'tempo' : undefined;
   if (out.cat === undefined) delete out.cat;
   return out;
+}
+
+// Work out how to check a run from its description, e.g. "6 × 800 m at 3:50", "5 × 3 min uphill hard",
+// "Tempo 25 min at 4:05", "Long run 22 km, last 5 km at 4:20–4:25", "Easy run 40 min". Returns null if it can't tell.
+export function inferCheck(title) {
+  const t = String(title || '').replace(/[–—]/g, '-');
+  const paceIn = s => { const m = s.match(/(\d:\d\d)(?:\s*-\s*(\d:\d\d))?\s*(?:\/km|min\/km)?/); if (!m) return null; const a = parsePace(m[1]), b = m[2] ? parsePace(m[2]) : a; return Math.round((a + b) / 2); };
+  let m;
+  if ((m = t.match(/(\d+)\s*[×x]\s*(\d+(?:\.\d+)?)\s*(km|m)\b/i))) {
+    const p = paceIn(t.slice(m.index)); const dist = m[3].toLowerCase() === 'km' ? Math.round(+m[2] * 1000) : +m[2];
+    if (p) return { type: 'reps', n: +m[1], dist, pace: p, rest: (t.match(/(\d+\s*(?:s|min)\s*jog)/i) || [])[1] || '90 s jog', cat: 'int' };
+  }
+  if ((m = t.match(/(\d+)\s*[×x]\s*(\d+(?:\.\d+)?)\s*(min|s)\b/i)) && !/tempo/i.test(t)) {
+    const sec = m[3].toLowerCase() === 'min' ? Math.round(+m[2] * 60) : +m[2], p = paceIn(t.slice(m.index));
+    return { type: 'reps', n: +m[1], sec, ...(p ? { pace: p } : {}), rest: (t.match(/(\d+\s*(?:s|min)\s*jog|jog back down)/i) || [])[1] || 'jog', cat: 'int' };
+  }
+  const km = (t.match(/(\d+(?:\.\d+)?)\s*km/i) || [])[1];
+  if (/long/i.test(t) && km && (m = t.match(/(?:last|final)\s+(\d+(?:\.\d+)?)\s*km\s+(?:at|@)\s*/i))) {
+    const p = paceIn(t.slice(m.index)); if (p) return { type: 'prog', km: +km, fast: +m[1], pace: p, blocks: 1, gap: 1, after: 0 };
+  }
+  if (/long/i.test(t) && km && (m = t.match(/km\s+(\d+)\s*-\s*(\d+)\s+at\s*/i))) {
+    const p = paceIn(t.slice(m.index + 3)); if (p) return { type: 'prog', km: +km, fast: +m[2] - +m[1] + 1, pace: p, blocks: 1, gap: 1, after: Math.max(0, +km - +m[2]) };
+  }
+  if ((m = t.match(/tempo\s+(?:(\d+)\s*[×x]\s*)?(\d+(?:\.\d+)?)\s*(min|km)/i))) {
+    const p = paceIn(t.slice(m.index)); const blocks = +m[1] || 1;
+    if (p) { const per = m[3].toLowerCase() === 'km' ? +m[2] * p / 60 : +m[2]; return { type: 'tempo', min: Math.round(per * blocks), pace: p, blocks, cat: 'tempo' }; }
+  }
+  if ((m = t.match(/(\d+(?:\.\d+)?)\s*km\s+(?:steady|continuous|at|@)\s*(?:at\s*)?/i)) && !/long/i.test(t)) {
+    const p = paceIn(t.slice(m.index)); if (p) return { type: 'tempo', min: Math.round(+m[1] * p / 60), pace: p, blocks: 1, cat: 'tempo' };
+  }
+  if (/long/i.test(t) && km) { const p = paceIn(t); return p ? { type: 'prog', km: +km, fast: Math.max(1, +km - 3), pace: p, blocks: 1, gap: 0, after: 0 } : { type: 'long' }; }
+  if (/time trial|parkrun/i.test(t)) return { type: 'tt', dist: /parkrun/i.test(t) ? 5000 : (km ? Math.round(+km * 1000) : null) };
+  if (/easy|shake-?out|recovery|jog/i.test(t) && !/\d:\d\d/.test(t)) return { type: 'easy' };
+  return null;
 }
 
 // Turn any accepted plan shape into the app's internal plan, with a date and id on every session.
@@ -71,6 +111,7 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   start = mondayOf(String(start).slice(0, 10));
 
   const outWeeks = new Map();
+  let inferred = 0; const unchecked = [];
   const seen = {}, used = new Set();
   const pending = new Set(weeks.flatMap(w => w.sessions || []).map(s => s.id).filter(x => typeof x === 'string'));
   weeks.forEach((w, wi) => {
@@ -93,6 +134,8 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
       const title = String(s.title || s.name || s.text || '').trim() || (kind === 'rest' ? 'Rest' : 'Session');
       let check = normCheck(s.check, errors, where);
       if (!check && kind === 'race') check = { type: 'race', dist: null };
+      // every run gets a check: work it out from the description when the plan doesn't give one
+      if (!check && kind === 'run' && s.check !== 'none') { check = inferCheck(title); if (check) inferred++; else unchecked.push(`${where}: "${title}"`); }
       const day = DAYS[dayIndex(date)];
       // sessions that already have an id (edited or kept on a rebuild) keep it, so their ticks and moves stay attached
       let id = typeof s.id === 'string' && /^[\w-]{1,60}$/.test(s.id) && !used.has(s.id) ? s.id : null;
@@ -110,12 +153,14 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   const list = [...outWeeks.values()].sort((a, b) => a.n - b.n);
   list.forEach(w => w.sessions.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (!list.length) errors.push('No usable sessions found.');
+  if (inferred) warnings.push(`${inferred} run${inferred > 1 ? 's' : ''} had no check, so Splits worked ${inferred > 1 ? 'them' : 'it'} out from the description. Check them with ⋯ in the plan.`);
+  unchecked.forEach(u => warnings.push(`${u}: no check could be worked out, so it only ticks when done. Add one with ⋯.`));
   const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}), ...(typeof r.sid === 'string' ? { sid: r.sid } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
   // race sessions with no races list still count down
   if (!races.length) list.forEach(w => w.sessions.filter(s => s.kind === 'race').forEach(s => races.push({ name: s.title, date: s.date, distanceKm: s.check && s.check.dist ? s.check.dist / 1000 : null, goal: '' })));
   const plan = {
     name: String(raw.name || 'My plan'), source, start,
-    easyCap: +raw.easyCap || null,
+    easyCap: +raw.easyCap || null, longCap: +raw.longCap || null,
     races: races.sort((a, b) => a.date < b.date ? -1 : 1),
     weeks: list,
     createdAt: new Date().toISOString(),
@@ -190,7 +235,7 @@ export async function readPlanFile(file, opts) {
 // Export in the upload format, so a plan can be edited and uploaded again.
 export function exportPlan(plan) {
   return {
-    name: plan.name, start: plan.start, easyCap: plan.easyCap || undefined, races: plan.races,
+    name: plan.name, start: plan.start, easyCap: plan.easyCap || undefined, longCap: plan.longCap || undefined, races: plan.races,
     weeks: plan.weeks.map(w => ({ n: w.n, phase: w.phase, focus: w.focus, sessions: w.sessions.map(s => ({ date: s.date, kind: s.kind, title: s.title, details: s.details || undefined, check: s.check ? { ...s.check, pace: s.check.pace ? pace(s.check.pace) : undefined } : undefined })) })),
   };
 }
