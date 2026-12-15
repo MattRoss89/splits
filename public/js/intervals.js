@@ -70,7 +70,12 @@ export function client(keys) {
 
     async wellness(oldest, newest) {
       const list = await call(`/athlete/${ath}/wellness?oldest=${oldest}&newest=${newest}`) || [];
-      return list.map(w => ({ date: w.id, restingHR: w.restingHR || null, sleepHours: w.sleepSecs ? Math.round(w.sleepSecs / 360) / 10 : null, hrv: w.hrv || null, readiness: w.readiness || null }));
+      return list.map(w => ({
+        date: w.id, restingHR: w.restingHR || null, sleepHours: w.sleepSecs ? Math.round(w.sleepSecs / 360) / 10 : null,
+        sleepScore: w.sleepScore || null, hrv: w.hrv || w.hrvSDNN || null, readiness: w.readiness || null,
+        // cycle phase, if the athlete logs it in intervals.icu (PERIOD, FOLLICULAR, OVULATING, LUTEAL)
+        phase: String(w.menstrualPhase || w.menstrualPhasePredicted || '').toLowerCase() || null,
+      }));
     },
 
     // Create or update planned workouts. external_id makes a resend update the same workout, even after a move.

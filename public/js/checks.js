@@ -39,7 +39,7 @@ export const actLabel = a => {
 // sessions: plan sessions with their current date; data: { acts, laps, cap }
 // Returns { results: id -> { status, line, act, pending }, targets: id -> { pace, why } }
 export function runChecks(sessions, data, today = todayYmd()) {
-  const { acts = [], laps = {}, cap = 150 } = data;
+  const { acts = [], laps = {}, cap = 150, capFor } = data;
   const results = {}, targets = {};
   const actsFor = s => acts.filter(a => a.date === s.date && kindMatch(s.kind, a.type));
   const last = {};
@@ -67,9 +67,10 @@ export function runChecks(sessions, data, today = todayYmd()) {
     if (!c || (s.kind !== 'run' && s.kind !== 'race')) return { ...base, status: 'done', line: actLabel(a) };
     if (c.type === 'easy' || c.type === 'long') {
       if (a.avgHR == null) return { ...base, status: 'done', line: actLabel(a) };
-      const over = a.avgHR - cap;
-      return over <= 0 ? { ...base, status: 'hit', line: `${actLabel(a)} · avg ${a.avgHR} bpm, easy ✓` }
-        : { ...base, status: over <= 5 ? 'close' : 'miss', line: `${actLabel(a)} · avg ${a.avgHR} bpm, ${over} over the ${cap} cap` };
+      const c = capFor ? capFor(s.date) : cap;
+      const over = a.avgHR - c;
+      return over <= 0 ? { ...base, status: 'hit', line: `${actLabel(a)} · avg ${a.avgHR} bpm, easy ✓${c !== cap ? ` (cap ${c} this phase)` : ''}` }
+        : { ...base, status: over <= 5 ? 'close' : 'miss', line: `${actLabel(a)} · avg ${a.avgHR} bpm, ${over} over the ${c} cap` };
     }
     if (c.type === 'tt' || c.type === 'race') {
       const t = a.paceSecPerKm && a.distanceKm ? a.paceSecPerKm * a.distanceKm : a.durationSec;
@@ -102,15 +103,45 @@ export function runChecks(sessions, data, today = todayYmd()) {
 
 export const needsLaps = s => isKey(s);
 
-export function readiness(wellness, today = todayYmd()) {
-  if (!wellness || !wellness.length) return null;
-  const d = wellness.find(x => x.date === today);
-  if (!d) return null;
-  const base = median(wellness.filter(x => x.date < today && x.restingHR).slice(-14).map(x => x.restingHR));
-  const flags = [];
-  if (d.restingHR && base && d.restingHR - base >= 5) flags.push(`resting HR ${d.restingHR}, ${d.restingHR - base} above your usual ${base}`);
-  if (d.sleepHours != null && d.sleepHours < 6.5) flags.push(`only ${d.sleepHours} h sleep`);
-  return { flags, rhr: d.restingHR, base, sleep: d.sleepHours, hrv: d.hrv };
+// Readiness for one day, from watch data (via intervals.icu) and the athlete's own check-in.
+// Each signal adds points: 0 = ready, 1–2 = go easy-ish, 3+ = swap to easy.
+// checkin: { feel: 'great'|'ok'|'rough', sore: 'none'|'some'|'lots', symptoms: 'none'|'mild'|'strong' }
+export function readiness(wellness, date = todayYmd(), { checkin = null, phase = null } = {}) {
+  const w = (wellness || []).find(x => x.date === date) || null;
+  if (!w && !checkin) return null;
+  const prior = (wellness || []).filter(x => x.date < date).slice(-28);
+  const rhrBase = median(prior.slice(-14).map(x => x.restingHR));
+  const hrvBase = median(prior.map(x => x.hrv));
+  const luteal = phase && (phase.phase === 'luteal' || phase.phase === 'late_luteal');
+  const flags = [], good = [];
+  let pts = 0;
+  const flag = (n, msg) => { pts += n; flags.push(msg); };
+  if (w && w.restingHR && rhrBase) {
+    const d = w.restingHR - rhrBase - (luteal ? 2 : 0);
+    if (d >= 8) flag(2, `resting HR ${w.restingHR}, ${w.restingHR - rhrBase} above your usual ${rhrBase}`);
+    else if (d >= 5) flag(1, `resting HR ${w.restingHR}, ${w.restingHR - rhrBase} above your usual ${rhrBase}`);
+    else good.push(`resting HR ${w.restingHR} against your usual ${rhrBase}`);
+  }
+  if (w && w.hrv && hrvBase) {
+    const r = w.hrv / hrvBase;
+    if (r < 0.75) flag(2, `HRV ${Math.round(w.hrv)}, well below your usual ${Math.round(hrvBase)}`);
+    else if (r < 0.85) flag(1, `HRV ${Math.round(w.hrv)}, below your usual ${Math.round(hrvBase)}`);
+    else good.push(`HRV ${Math.round(w.hrv)}`);
+  }
+  if (w && (w.sleepHours != null || w.sleepScore != null)) {
+    const h = w.sleepHours, sc = w.sleepScore;
+    if ((h != null && h < 5) || (sc != null && sc < 45)) flag(2, `poor sleep${h != null ? ` (${h} h${sc != null ? ', score ' + sc : ''})` : ` (score ${sc})`}`);
+    else if ((h != null && h < 6.5) || (sc != null && sc < 60)) flag(1, `short or light sleep${h != null ? ` (${h} h${sc != null ? ', score ' + sc : ''})` : ` (score ${sc})`}`);
+    else good.push(`${h != null ? h + ' h sleep' : 'sleep score ' + sc}`);
+  }
+  if (w && w.readiness != null && w.readiness < 40) flag(1, `readiness ${w.readiness} on your device`);
+  if (checkin) {
+    if (checkin.feel === 'rough') flag(1, 'you said you feel rough');
+    if (checkin.sore === 'lots') flag(1, 'very sore legs');
+    if (checkin.symptoms === 'strong') flag(1, 'strong period symptoms');
+  }
+  const level = pts >= 3 ? 2 : pts >= 1 ? 1 : 0;
+  return { level, pts, flags, good, rhr: w && w.restingHR, base: rhrBase, sleep: w && w.sleepHours, sleepScore: w && w.sleepScore, hrv: w && w.hrv, hrvBase };
 }
 
 // ---------- watch workouts (intervals.icu workout text) ----------

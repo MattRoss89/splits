@@ -174,3 +174,10 @@ input[type=file]{padding:9px}
 .racerow legend .btn{min-height:0;padding:0;font-size:.8rem;text-transform:none;letter-spacing:0}
 .row2>*{min-width:0}
 input[type=date]{min-width:0;max-width:100%;-webkit-appearance:none;appearance:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:600 .9rem var(--sans);padding:8px 14px;border-radius:999px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);cursor:pointer;min-height:38px}
+.chip.on{background:var(--track);border-color:var(--track);color:#fff}
+.mini{font:500 .68rem/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-top:4px}
+.check{display:flex;gap:10px;align-items:flex-start;font-size:.95rem}
+.check input{margin-top:2px;flex:none}
+.stamp .actions{margin-top:4px}

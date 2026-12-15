@@ -4,6 +4,7 @@ import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } fr
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
 import { createStore } from './store.js';
+import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, PHASE_LABEL } from './cycle.js';
 
 const VERSION = '1.0.0';
 const $ = s => document.querySelector(s);
@@ -31,6 +32,7 @@ async function startUser(u, local = false) {
   renderLoading('Loading your plan…');
   await S.store.load();
   S.keys = loadKeys(u.uid);
+  S.cycle = loadCycle(u.uid);
   S.ic = client(S.keys);
   try { const c = JSON.parse(localStorage.getItem('splits.data.' + u.uid) || 'null'); if (c) { S.acts = c.acts || []; S.wellness = c.wellness || []; S.sync.at = c.at || null; } } catch (e) {}
   const d = S.store.data;
@@ -44,14 +46,38 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- derived data ----------
 const D = () => S.store.data;
 const cap = () => (D().profile && D().profile.easyCap) || (D().plan && D().plan.easyCap) || 150;
-const maxHR = () => { const p = D().profile || {}; return p.maxHR || maxFromAge(p.age) || null; };
+const maxHR = () => { const p = D().profile || {}; return p.maxHR || maxFromAge(p.age, p.sex) || null; };
+// cycle details: on this device unless the athlete chose to sync them
+const cycle = () => { const p = D().profile || {}; return p.sex !== 'female' ? null : (p.cycleSync && p.cycle) || S.cycle || null; };
+function saveCycleData(c) {
+  const p = { ...D().profile };
+  if (c && c.sync) { p.cycle = c; p.cycleSync = true; saveCycle(S.user.uid, null); }
+  else { delete p.cycle; p.cycleSync = false; saveCycle(S.user.uid, c); }
+  S.cycle = c && !c.sync ? c : null;
+  S.store.save({ profile: p });
+}
+const wDay = date => S.wellness.find(w => w.date === date) || null;
+const phase = date => phaseOn(date, cycle(), wDay(date));
+const capFor = date => cap() + capAllowance(phase(date));
+const checkinFor = date => {
+  const c = { ...(D().prog.checkins[date] || {}) }, cy = cycle();
+  if (cy && cy.log && cy.log[date]) c.symptoms = cy.log[date];
+  return Object.keys(c).length ? c : null;
+};
+const readinessFor = date => readiness(S.wellness, date, { checkin: checkinFor(date), phase: phase(date) });
+const isHard = s => s && s.check && (s.check.pace || s.check.type === 'tt');
 function sessions() {
   const { plan, prog } = D();
-  return allSessions(plan).map(s => ({ ...s, date0: s.date, date: prog.moves[s.id] || s.date }));
+  return allSessions(plan).map(s => {
+    const x = { ...s, date0: s.date, date: prog.moves[s.id] || s.date };
+    // swapped to an easy run on a low-readiness day
+    if (prog.swaps[s.id]) Object.assign(x, { title: 'Easy run 30 min (swapped from: ' + s.title.replace('{p}', s.check && s.check.pace ? pace(s.check.pace) + ' /km' : '') + ')', check: { type: 'easy' }, details: '', swapped: true });
+    return x;
+  });
 }
 function computed() {
   const ss = sessions();
-  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap() });
+  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor });
   return { ss, ...c };
 }
 
@@ -131,7 +157,7 @@ function startOnboarding(step) {
   const p = D().profile || {};
   S.ob = {
     step,
-    profile: { name: p.name || S.user.name || '', age: p.age || '', restHR: p.restHR || '', maxHR: p.maxHR || '', bestKm: (p.best && p.best.km) || 10, bestTime: p.best ? fmtTime(p.best.time) : '', runsPerWeek: p.runsPerWeek || 4, strengthDays: p.strengthDays ?? 2, longDay: p.longDay || 'Sun', longRunKm: p.longRunKm || 10 },
+    profile: { name: p.name || S.user.name || '', sex: p.sex || '', ...cycleForm(), age: p.age || '', restHR: p.restHR || '', maxHR: p.maxHR || '', bestKm: (p.best && p.best.km) || 10, bestTime: p.best ? fmtTime(p.best.time) : '', runsPerWeek: p.runsPerWeek || 4, strengthDays: p.strengthDays ?? 2, longDay: p.longDay || 'Sun', longRunKm: p.longRunKm || 10 },
     keys: { apiKey: (S.keys && S.keys.apiKey) || '', athleteId: (S.keys && S.keys.athleteId) || '' },
     mode: 'build', races: prevRaces(), upload: { start: mondayOf(addDays(todayYmd(), 7)) },
     result: null, msg: null, replacing: !!D().plan,
@@ -151,6 +177,20 @@ function readRaces(scope = document) {
     return { name: v('name').trim(), km: +v('km'), date: v('date'), time: v('time').trim(), priority: v('priority') };
   });
 }
+function cycleForm() {
+  const c = cycle() || {};
+  return { cTrack: c.track ? 'on' : '', cLast: c.lastPeriod || '', cLen: c.length || 28, cHormonal: c.hormonal ? 'yes' : 'no', cStage: c.stage || 'regular', cSync: c.sync ? 'on' : '' };
+}
+function cycleFields(p) {
+  return `<fieldset class="racerow"><legend>Cycle (optional)</legend>
+    <label class="check"><input type="checkbox" name="cTrack" ${p.cTrack ? 'checked' : ''}> Use my cycle in readiness and easy-run checks</label>
+    <div class="row2">${field('Last period started', `<input type="date" name="cLast" value="${esc(p.cLast)}" max="${todayYmd()}">`)}${field('Cycle length (days)', num('cLen', p.cLen, 'min="20" max="45"'))}</div>
+    <div class="row2">${field('Hormonal contraception', sel('cHormonal', p.cHormonal, [['no', 'No'], ['yes', 'Yes']]), 'With it, phases aren’t estimated.')}${field('Right now', sel('cStage', p.cStage, [['regular', 'Regular cycles'], ['irregular', 'Irregular cycles'], ['pregnant', 'Pregnant'], ['postpartum', 'Postpartum'], ['menopause', 'Peri- or post-menopause']]))}</div>
+    <label class="check"><input type="checkbox" name="cSync" ${p.cSync ? 'checked' : ''}> Also save these to my account, so they sync between devices</label>
+    <p class="note">Unless you tick that box, cycle details and symptoms stay on this device only. If intervals.icu has your cycle phase, Splits uses it instead of an estimate.</p>
+  </fieldset>`;
+}
+const cycleFromForm = f => ({ track: !!f.cTrack, lastPeriod: f.cLast || '', length: +f.cLen || 28, hormonal: f.cHormonal === 'yes', stage: f.cStage || 'regular', sync: !!f.cSync, log: (cycle() || {}).log || {} });
 const field = (label, input, hint = '') => `<label class="field"><span>${label}</span>${input}${hint ? `<small>${hint}</small>` : ''}</label>`;
 const num = (name, v, attrs = '') => `<input name="${name}" type="number" inputmode="numeric" value="${esc(v)}" ${attrs}>`;
 const sel = (name, v, opts) => `<select name="${name}">${opts.map(([val, l]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -165,6 +205,8 @@ function renderOnboarding() {
     body = `<h2>About you</h2><p class="muted">These set your paces and your easy-run heart rate cap.</p>
     <form class="form" data-form="about">
       ${field('Name', `<input name="name" value="${esc(p.name)}" autocomplete="name">`)}
+      ${field('Sex', sel('sex', p.sex, [['', 'Prefer not to say'], ['female', 'Female'], ['male', 'Male']]), 'Used for the max heart rate estimate, and for optional cycle features.')}
+      ${p.sex === 'female' ? cycleFields(p) : ''}
       <div class="row2">${field('Age', num('age', p.age, 'min="12" max="90"'))}${field('Resting HR', num('restHR', p.restHR, 'min="30" max="100" placeholder="e.g. 50"'), 'From your watch')}</div>
       ${field('Max HR', num('maxHR', p.maxHR, 'min="120" max="230" placeholder="Leave blank to estimate"'), 'The highest you have seen in a hard race. Blank uses your age.')}
       <div class="row2">${field('Recent race or time trial', sel('bestKm', p.bestKm, DISTANCES.slice(0, 4).map(d => [d.km, d.label])))}${field('Time', `<input name="bestTime" value="${esc(p.bestTime)}" placeholder="e.g. 42:30" inputmode="numeric">`, 'mm:ss or h:mm:ss')}</div>
@@ -230,14 +272,15 @@ async function onForm(form) {
   if (form.dataset.form === 'about') {
     const best = parseTime(f.bestTime);
     const restHR = +f.restHR || null, age = +f.age || null, mx = +f.maxHR || null;
-    Object.assign(o.profile, f);
+    Object.assign(o.profile, { cTrack: '', cSync: '' }, f);
     if (!best) { o.msg = 'Add your recent race time, like 42:30.'; return renderOnboarding(); }
     if (!restHR) { o.msg = 'Add your resting heart rate. Your watch shows it.'; return renderOnboarding(); }
     if (!mx && !age) { o.msg = 'Add your age or your max heart rate.'; return renderOnboarding(); }
-    const max = mx || maxFromAge(age);
+    const max = mx || maxFromAge(age, f.sex);
     const prev = D().profile || {};
-    const profile = { name: f.name.trim(), age, restHR, maxHR: mx, best: { km: +f.bestKm, time: best }, runsPerWeek: +f.runsPerWeek, strengthDays: +f.strengthDays, longDay: f.longDay, longRunKm: +f.longRunKm || 8, easyCap: prev.easyCapSet ? prev.easyCap : easyCapFrom(restHR, max), easyCapSet: !!prev.easyCapSet };
+    const profile = { name: f.name.trim(), sex: f.sex || '', age, restHR, maxHR: mx, best: { km: +f.bestKm, time: best }, runsPerWeek: +f.runsPerWeek, strengthDays: +f.strengthDays, longDay: f.longDay, longRunKm: +f.longRunKm || 8, easyCap: prev.easyCapSet ? prev.easyCap : easyCapFrom(restHR, max), easyCapSet: !!prev.easyCapSet };
     S.store.save({ profile });
+    if (f.sex === 'female') saveCycleData(cycleFromForm(f));
     if (o.only) { S.ob = null; render(); toast('Saved. Your current plan is unchanged; build a new one to use the new numbers.'); return; }
     o.step = o.replacing || S.keys ? 'plan' : 'intervals';
     return renderOnboarding();
@@ -275,7 +318,7 @@ function startPlan() {
   const p = S.ob.result.plan;
   const profile = { ...D().profile };
   if (p.easyCap) { profile.easyCap = p.easyCap; profile.easyCapSet = true; }
-  S.store.save({ plan: p, profile, prog: { moves: {}, ticks: {} } });
+  S.store.save({ plan: p, profile, prog: { moves: {}, ticks: {}, swaps: {}, checkins: D().prog.checkins || {} } });
   S.ob = null; S.view = 'today'; location.hash = '#/today';
   render(); refresh();
   toast('Plan started.');
@@ -288,17 +331,24 @@ function viewToday() {
   const tdy = ss.filter(s => s.date === today);
   const main = tdy.find(s => s.kind !== 'rest' && s.check) || tdy.find(s => s.kind !== 'rest') || tdy[0];
   const wk = weekOf(today);
-  const rd = readiness(S.wellness, today);
+  const rd = readinessFor(today);
+  const ph = phase(today);
   const hard = tdy.some(s => s.check && (s.check.pace || s.check.type === 'tt' || s.check.type === 'race'));
+  const swappable = tdy.find(s => isHard(s) && !(computed().results[s.id] || {}).act);
+  const swappedToday = tdy.find(s => s.swapped);
   const plain = s => sessionText(s, targets);
   const notes = [];
   const capT = x => x.charAt(0).toUpperCase() + x.slice(1);
   if (rd) {
-    const n = rd.flags.length;
-    notes.push(!n ? `Recovery looks normal: resting HR ${rd.rhr ?? '–'} against your usual ${rd.base ?? '–'}${rd.sleep != null ? `, ${rd.sleep} h sleep` : ''}. Train as planned.`
-      : n === 1 ? `${capT(rd.flags[0])}. ${hard ? 'Do the session, but stop a rep early if the pace slips more than 5 seconds.' : 'Keep it easy, as planned.'}`
-      : `${capT(rd.flags.join('; '))}. ${hard ? 'Run 30 minutes easy instead and move this session to another day.' : 'Make it a walk and an early night.'}`);
+    notes.push(rd.level === 0 ? `Recovery looks good${rd.good.length ? ': ' + rd.good.join(', ') : ''}. Train as planned.`
+      : rd.level === 1 ? `${capT(rd.flags.join('; '))}. ${hard ? 'Do the session, but stop a rep early if the pace slips more than 5 seconds.' : 'Keep it easy, as planned.'}`
+      : `${capT(rd.flags.join('; '))}. ${hard ? 'Swap to 30 minutes easy and move the hard session to another day.' : 'Make it a walk and an early night.'}`);
   }
+  // several low days in a row: suggest an easier stretch
+  const lowDays = [1, 2, 3, 4, 5].map(d => readinessFor(addDays(today, -d))).filter(r => r && r.level >= 1).length;
+  if (lowDays >= 3) notes.push(`Recovery has been low on ${lowDays} of the last 5 days. Consider making the rest of this week easy: one key session at most, extra sleep, and food around your runs.`);
+  const pn = phaseNote(ph);
+  if (pn) notes.push(pn);
   const r0 = main && results[main.id];
   if (r0 && r0.status !== 'none') notes.push(`Logged: ${r0.line}.`);
   const past = ss.filter(s => s.date < today && results[s.id] && results[s.id].status !== 'none').sort((a, b) => a.date < b.date ? -1 : 1);
@@ -323,13 +373,29 @@ function viewToday() {
   const tp = main && targets[main.id], c = main && main.check;
   const rows = c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m'}`], ['Recovery', c.rest]]
     : c && c.type === 'tempo' ? [['Pace', pace(tp.pace) + ' /km'], ['Time at pace', c.min + ' min' + (c.blocks > 1 ? ` in ${c.blocks} blocks` : '')], ['Feel', 'Short sentences']]
-    : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${cap()} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
+    : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${capFor(today)} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
   const sheet = rows.length ? `<div class="sheet">${rows.map(([k, v]) => `<div class="r"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>` : '';
   const others = tdy.filter(s => s !== main && s.kind !== 'rest');
 
   const race = (plan.races || []).find(r => r.date >= today);
   const raceChip = race ? `<div class="racechip"><b>${daysBetween(today, race.date)}</b><span>days to ${esc(race.name)}${race.goal ? ' · goal ' + esc(race.goal) : ''}</span></div>` : '';
-  const stamp = rd ? `<div class="stamp ${rd.flags.length ? rd.flags.length === 1 ? 'warn' : 'stop' : ''}"><b>${!rd.flags.length ? 'Ready' : rd.flags.length === 1 ? 'Go easy-ish' : 'Swap to easy'}</b><dl><div><dt>Resting HR</dt><dd>${rd.rhr ?? '–'} / ${rd.base ?? '–'}</dd></div><div><dt>Sleep</dt><dd>${rd.sleep ?? '–'} h</dd></div>${rd.hrv ? `<div><dt>HRV</dt><dd>${Math.round(rd.hrv)}</dd></div>` : ''}</dl></div>` : '';
+  const stamp = rd ? `<div class="stamp ${['', 'warn', 'stop'][rd.level]}"><b>${['Ready', 'Go easy-ish', 'Swap to easy'][rd.level]}</b><dl>
+    ${rd.rhr ? `<div><dt>Resting HR</dt><dd>${rd.rhr} / ${rd.base ?? '–'}</dd></div>` : ''}
+    ${rd.hrv ? `<div><dt>HRV</dt><dd>${Math.round(rd.hrv)} / ${rd.hrvBase ? Math.round(rd.hrvBase) : '–'}</dd></div>` : ''}
+    ${rd.sleep != null || rd.sleepScore != null ? `<div><dt>Sleep</dt><dd>${rd.sleep != null ? rd.sleep + ' h' : ''}${rd.sleepScore != null ? ` · ${rd.sleepScore}` : ''}</dd></div>` : ''}
+    ${ph && ph.phase ? `<div><dt>Cycle</dt><dd>${PHASE_LABEL[ph.phase]}${ph.day ? ' · day ' + ph.day : ''}</dd></div>` : ''}
+    </dl>${rd.level >= 1 && swappable ? `<div class="actions left"><button class="btn small" data-act="swap" data-id="${swappable.id}">Swap to 30 min easy</button><button class="btn small" data-act="move-tomorrow" data-id="${swappable.id}">Move to tomorrow</button></div>` : ''}</div>` : '';
+  const ci = D().prog.checkins[today] || {}, cy = cycle();
+  const sym = cy && cy.log ? cy.log[today] : null;
+  const opt = (k, v, l, cur) => `<button type="button" class="chip${cur === v ? ' on' : ''}" data-act="checkin" data-k="${k}" data-v="${v}">${l}</button>`;
+  const tracking = cy && cy.track && !cy.hormonal && !['pregnant', 'postpartum', 'menopause'].includes(cy.stage);
+  const npi = tracking ? nextPeriodIn(cy, today) : null;
+  const checkin = `<section class="card checkin"><h3>How do you feel today?</h3>
+    <div class="chips">${opt('feel', 'great', 'Great', ci.feel)}${opt('feel', 'ok', 'OK', ci.feel)}${opt('feel', 'rough', 'Rough', ci.feel)}</div>
+    <p class="mini">Legs</p><div class="chips">${opt('sore', 'none', 'Fresh', ci.sore)}${opt('sore', 'some', 'A bit sore', ci.sore)}${opt('sore', 'lots', 'Very sore', ci.sore)}</div>
+    ${tracking ? `<p class="mini">Period symptoms</p><div class="chips">${opt('symptoms', 'none', 'None', sym)}${opt('symptoms', 'mild', 'Mild', sym)}${opt('symptoms', 'strong', 'Strong', sym)}</div>
+      <div class="actions left"><button type="button" class="btn small" data-act="period-start">My period started today</button>${npi != null && npi <= 7 ? `<span class="note">Next period expected in about ${npi} day${npi === 1 ? '' : 's'}.</span>` : ''}</div>` : ''}
+  </section>`;
   const head = today < plan.start ? `Week 1 starts ${fmtDay(plan.start, { weekday: 'long', day: 'numeric', month: 'short' })}` : wk > plan.weeks.length ? 'Plan finished' : `<b>Week ${wk}</b><span>${fmtDay(today, { weekday: 'long', day: 'numeric', month: 'long' })}</span>`;
   const headline = !main || main.kind === 'rest' ? 'Rest day. <em>Walk, stretch, sleep.</em>' : `${kindWord(main)}. <em>${esc(plain(main))}</em>`;
 
@@ -342,9 +408,11 @@ function viewToday() {
     ${sheet}
     ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="move" data-id="${main.id}">Move this session</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
     ${others.length ? `<p class="also">Also today: ${others.map(s => `<b>${esc(plain(s))}</b>`).join(', ')}.</p>` : ''}
+    ${swappedToday ? `<div class="actions left"><button class="btn small" data-act="unswap" data-id="${swappedToday.id}">Undo swap: back to the planned session</button></div>` : ''}
     ${stamp}
     <div class="coach">${notes.map(p => `<p>${esc(p)}</p>`).join('')}</div>
   </section>
+  ${checkin}
   ${S.ic ? `<section class="card"><h3>Your watch</h3><p class="muted">Sends the next 14 days of sessions to intervals.icu, which puts them on your Garmin at its next sync.</p><button class="btn primary" data-act="send">Send the next 14 days to my watch</button></section>`
     : `<section class="card"><h3>Connect your watch</h3><p class="muted">Add your intervals.icu key on this device to check runs automatically and send workouts to your Garmin.</p><button class="btn primary" data-act="connect">Connect intervals.icu</button></section>`}`;
 }
@@ -364,7 +432,7 @@ function viewPlan() {
       const r = results[s.id] || { status: 'none' }, auto = r.status !== 'none', moved = s.date !== s.date0;
       const box = s.kind === 'rest' ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
       return `<li class="${s.kind}${s.date === today ? ' today' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
-        <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${cap()} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
+        <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
         ${s.kind !== 'rest' ? `<button class="icon" data-act="move" data-id="${s.id}" aria-label="Move">⋯</button>` : '<span></span>'}</li>`;
     }).join('');
     const work = list.filter(s => s.kind !== 'rest');
@@ -414,14 +482,15 @@ function viewProgress() {
 // ---------- Settings ----------
 function viewSettings() {
   const p = D().profile || {}, plan = D().plan, k = S.keys;
-  const computedCap = easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age));
+  const computedCap = easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age, p.sex));
   return `<section><h1>Settings</h1></section>
   <section class="card"><h3>Heart rate</h3>
     <form class="form" data-form="hr">
-      <div class="row2">${field('Resting HR', num('restHR', p.restHR || ''))}${field('Max HR', num('maxHR', p.maxHR || '', `placeholder="${maxFromAge(p.age) || ''}"`))}</div>
+      <div class="row2">${field('Resting HR', num('restHR', p.restHR || ''))}${field('Max HR', num('maxHR', p.maxHR || '', `placeholder="${maxFromAge(p.age, p.sex) || ''}"`))}</div>
       ${field('Easy-run cap (bpm)', num('easyCap', cap()), `Easy and long runs are checked against this. 70% of your heart rate reserve is ${computedCap} bpm.`)}
       <div class="actions left"><button class="btn primary">Save</button></div>
     </form></section>
+  ${p.sex === 'female' ? `<section class="card"><h3>Cycle</h3><form class="form" data-form="cycle">${cycleFields(cycleForm()).replace('<fieldset class="racerow"><legend>Cycle (optional)</legend>', '<div class="form">').replace('</fieldset>', '</div>')}<div class="actions left"><button class="btn primary">Save</button></div></form></section>` : ''}
   <section class="card"><h3>intervals.icu on this device</h3>
     ${k ? `<p class="muted">Connected${k.athleteId && k.athleteId !== '0' ? ' as athlete ' + esc(k.athleteId) : ''}. The key is stored only on this device.</p><div class="actions left"><button class="btn" data-act="connect">Change key</button><button class="btn" data-act="disconnect">Remove from this device</button></div>`
       : `<p class="muted">Not connected on this device.</p><button class="btn primary" data-act="connect">Connect intervals.icu</button>`}
@@ -492,6 +561,33 @@ document.addEventListener('click', async e => {
     case 'move': openMove(id); break;
     case 'tick': { const t = { ...D().prog.ticks }; t[id] = !t[id]; if (!t[id]) delete t[id]; S.store.save({ prog: { ...D().prog, ticks: t } }); render(); break; }
     case 'send': sendToWatch(); break;
+    case 'checkin': {
+      const today = todayYmd(), k = b.dataset.k, v = b.dataset.v;
+      if (k === 'symptoms') {
+        const cy = { ...(cycle() || {}) }; cy.log = { ...(cy.log || {}) };
+        if (cy.log[today] === v) delete cy.log[today]; else cy.log[today] = v;
+        // keep only the last 60 days of symptoms
+        for (const d of Object.keys(cy.log)) if (d < addDays(today, -60)) delete cy.log[d];
+        saveCycleData(cy);
+      } else {
+        const all = { ...D().prog.checkins }, c = { ...(all[today] || {}) };
+        if (c[k] === v) delete c[k]; else c[k] = v;
+        all[today] = c;
+        for (const d of Object.keys(all)) if (d < addDays(today, -60)) delete all[d];
+        S.store.save({ prog: { ...D().prog, checkins: all } });
+      }
+      render(); break;
+    }
+    case 'swap': S.store.save({ prog: { ...D().prog, swaps: { ...D().prog.swaps, [id]: true } } }); render(); toast('Swapped to an easy run. Move the hard session to another day if you want to keep it.'); break;
+    case 'unswap': { const sw = { ...D().prog.swaps }; delete sw[id]; S.store.save({ prog: { ...D().prog, swaps: sw } }); render(); break; }
+    case 'move-tomorrow': {
+      const s = sessions().find(x => x.id === id), d = addDays(s.date, 1);
+      const clash = sessions().find(x => x.date === d && isHard(x));
+      S.store.save({ prog: { ...D().prog, moves: { ...D().prog.moves, [id]: d } } }); render();
+      toast(`Moved to tomorrow.${clash ? ' Tomorrow already has a hard session: move one of them so they aren’t back to back.' : ''}`);
+      break;
+    }
+    case 'period-start': { const cy = { ...(cycle() || {}), lastPeriod: todayYmd() }; saveCycleData(cy); render(); toast('Noted. Cycle days count from today.'); break; }
     case 'connect': startOnboarding('intervals'); S.ob.replacing = true; renderOnboarding(); break;
     case 'disconnect': saveKeys(S.user.uid, null); S.keys = null; S.ic = null; render(); toast('Removed from this device.'); break;
     case 'export': download((D().plan.name || 'plan').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-') + '.json', JSON.stringify(exportPlan(D().plan), null, 2)); break;
@@ -514,6 +610,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (S.ob && t.matches('form[data-form=about] select[name=sex]')) { Object.assign(S.ob.profile, { cTrack: '', cSync: '' }, formData(t.form)); renderOnboarding(); return; }
   if (t.matches('input[type=checkbox][data-act=tick]')) {
     const ticks = { ...D().prog.ticks }; if (t.checked) ticks[t.dataset.id] = true; else delete ticks[t.dataset.id];
     S.store.save({ prog: { ...D().prog, ticks } }); render();
@@ -522,10 +619,11 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-form]'); if (!f) return;
   e.preventDefault();
+  if (f.dataset.form === 'cycle') { saveCycleData(cycleFromForm(formData(f))); render(); toast('Saved.'); return; }
   if (f.dataset.form === 'hr') {
     const d = formData(f), p = { ...D().profile, restHR: +d.restHR || null, maxHR: +d.maxHR || null };
     const c = +d.easyCap;
-    if (c >= 100 && c <= 200) { p.easyCap = c; p.easyCapSet = c !== easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age)); }
+    if (c >= 100 && c <= 200) { p.easyCap = c; p.easyCapSet = c !== easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age, p.sex)); }
     S.store.save({ profile: p }); render(); toast('Saved.');
     return;
   }

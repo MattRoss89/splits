@@ -50,4 +50,5 @@ export const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t);
 
 // Easy-run heart rate cap: 70% of heart-rate reserve (top of zone 2)
 export const easyCapFrom = (rest, max) => rest && max ? Math.round(rest + 0.7 * (max - rest)) : 150;
-export const maxFromAge = age => age ? Math.round(208 - 0.7 * age) : null;
+// Tanaka (208 − 0.7 × age); for women Gulati (206 − 0.88 × age), which fits women's max HR better
+export const maxFromAge = (age, sex) => age ? Math.round(sex === 'female' ? 206 - 0.88 * age : 208 - 0.7 * age) : null;

@@ -64,6 +64,28 @@ From then on, Splits reads runs, laps, resting HR, HRV and sleep. "Send the next
 - **Uploaded:** a CSV or JSON file from a coach. See `public/docs/plan-format.html`, `public/plans/template.csv` and `public/plans/example-10k.json`. Any plan can be downloaded from Settings in the same format, edited and uploaded again.
 - **Adaptive pacing:** if an interval or tempo session misses its target, the next session of that kind holds the pace instead of getting faster.
 
+## Readiness and adapting
+
+Each morning Splits combines these into one rating: Ready, Go easy-ish, or Swap to easy.
+
+- From the watch (through intervals.icu): resting HR against the athlete's 14-day median, HRV against their 28-day median, sleep hours and sleep score, and the device's readiness score where it has one.
+- From a 10-second check-in: how they feel, how sore their legs are, and period symptoms if they track their cycle.
+
+On a low day with a hard session, the athlete can swap it to a 30-minute easy run (and undo the swap) or move it to tomorrow. If readiness has been low on three of the last five days, Splits suggests an easier rest of the week.
+
+## Female athletes (optional)
+
+- Sex is used for the max HR estimate: 206 − 0.88 × age for women (Gulati), 208 − 0.7 × age otherwise (Tanaka).
+- Cycle tracking is optional and covers last period start, cycle length, hormonal contraception, and stage: regular, irregular, pregnant, postpartum, or peri/post-menopause.
+- The phase comes from intervals.icu's `menstrualPhase` when the athlete logs it there. Otherwise it's estimated from the last period start and cycle length. With hormonal contraception, no phase is estimated.
+- The effects are modest, because responses vary a lot between people:
+  - Easy runs get 3 bpm of leeway in the luteal phase.
+  - The resting-HR flag allows for the luteal rise.
+  - Strong period symptoms count as a readiness flag.
+  - Each phase has a short note.
+  - Pregnancy and postpartum show clearance-first guidance.
+- **Privacy:** cycle details and symptoms stay on the device unless the athlete ticks "sync to my account".
+
 ## Ideas for later
 
 - Garmin's official Health and Training APIs, if Garmin approves an application.
