@@ -287,6 +287,7 @@ function renderOnboarding() {
     body = `<h2>${esc(p.name)}</h2>
     <p class="muted">${p.weeks.length} weeks from ${fmtDay(p.start, { day: 'numeric', month: 'long', year: 'numeric' })} · ${ss.filter(s => s.kind !== 'rest').length} sessions${p.races.length ? ' · ' + p.races.map(x => esc(x.name) + ' on ' + fmtDay(x.date)).join(', ') : ''}</p>
     ${p.easyCap ? `<p class="note">This plan sets the easy-run heart rate cap to ${p.easyCap} bpm.</p>` : ''}
+    ${(() => { const free = ss.filter(s => s.kind === 'run' && !s.check).length; return free ? `<p class="warn">${free} run${free > 1 ? 's have' : ' has'} no check, so ${free > 1 ? 'they' : 'it'} will only tick when done. You can add checks later with ⋯ on each session.</p>` : ''; })()}
     ${(r.warnings || []).length ? `<ul class="warn">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
     ${(r.errors || []).length ? `<p class="err">Some sessions were skipped:</p><ul class="warn">${r.errors.slice(0, 8).map(w => `<li>${esc(w)}</li>`).join('')}${r.errors.length > 8 ? `<li>…and ${r.errors.length - 8} more</li>` : ''}</ul>` : ''}
     ${first}
