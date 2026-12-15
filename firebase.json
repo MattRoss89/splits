@@ -57,6 +57,11 @@
       ],
       "redirects": [
         {
+          "source": "/",
+          "destination": "https://splitsrun.web.app/",
+          "type": 301
+        },
+        {
           "source": "/:path*",
           "destination": "https://splitsrun.web.app/:path*",
           "type": 301
