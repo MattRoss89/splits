@@ -203,3 +203,6 @@ textarea{font:500 1rem var(--sans);padding:10px 12px;border:1px solid var(--rule
 .racelist li.past{opacity:.55}
 .addsess{justify-self:start;margin-top:2px}
 .sheetdlg{max-height:90dvh;overflow:auto}
+.updatebar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 10px);z-index:20;display:flex;align-items:center;gap:12px;
+  background:var(--ink);color:var(--paper);padding:10px 12px 10px 16px;border-radius:12px;box-shadow:0 10px 30px -10px rgba(0,0,0,.45);font-size:.92rem;max-width:min(94vw,480px)}
+.updatebar .btn.primary{background:var(--track);border-color:var(--track);color:#fff}

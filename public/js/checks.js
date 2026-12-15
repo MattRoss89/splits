@@ -99,9 +99,9 @@ export function runChecks(sessions, data, today = todayYmd()) {
     if (c.type === 'reps' && !tp) { // by effort
       const hr = w.filter(l => l.avgHR).map(l => l.avgHR);
       const status = w.length >= c.n ? 'hit' : w.length >= c.n - 1 ? 'close' : 'miss';
-      return { ...base, status, line: `${w.length} of ${c.n} reps of about ${c.sec >= 60 && !(c.sec % 60) ? c.sec / 60 + ' min' : c.sec + ' s'}${hr.length ? ` · avg HR ${Math.round(hr.reduce((x, y) => x + y, 0) / hr.length)}` : ''}${w.length < c.n ? '. Press lap at the start and end of each rep.' : ''}` };
+      return { ...base, status, line: `${w.length} of ${c.n} reps of about ${c.sec >= 60 && !(c.sec % 60) ? c.sec / 60 + ' min' : c.sec + ' s'}${hr.length ? ` · avg HR ${Math.round(hr.reduce((x, y) => x + y, 0) / hr.length)}` : ''}${w.length < c.n ? '. Run the workout from your watch (it laps each rep for you) or press lap at each rep.' : ''}` };
     }
-    if (!w.length) return { ...base, status: 'done', line: `${lbl} · no laps near ${pace(tp)} /km found. Press lap at the start and end of each rep.` };
+    if (!w.length) return { ...base, status: 'done', line: `${lbl} · no laps near ${pace(tp)} /km found. Run the workout from your watch (it laps each rep for you) or press lap at each rep.` };
     const avg = w.reduce((x, l) => x + l.paceSecPerKm * l.distanceM, 0) / w.reduce((x, l) => x + l.distanceM, 0);
     const hrT = w.reduce((x, l) => x + l.durationSec, 0);
     const avgHR = hrT ? Math.round(w.reduce((x, l) => x + (l.avgHR || 0) * l.durationSec, 0) / hrT) : null;

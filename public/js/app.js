@@ -6,7 +6,7 @@ import { initFirebase, signIn, signOut, onUser } from './firebase.js';
 import { createStore } from './store.js';
 import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, PHASE_LABEL } from './cycle.js';
 
-const VERSION = '1.0.0';
+import { VERSION, BUILD } from './version.js';
 const $ = s => document.querySelector(s);
 const root = $('#app');
 
@@ -16,9 +16,29 @@ const S = {
   view: (location.hash.replace('#/', '') || 'today'), ob: null, openWeeks: new Set(), toast: null,
 };
 
+// ---------- updates ----------
+// A new deploy installs a new service worker; when it takes over, offer a reload so the new code runs.
+function registerSW() {
+  if (!('serviceWorker' in navigator)) return;
+  let had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) showUpdateBar(); had = true; });
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60e3);
+  }).catch(() => {});
+}
+function showUpdateBar() {
+  if (document.querySelector('.updatebar')) return;
+  const el = document.createElement('div');
+  el.className = 'updatebar'; el.setAttribute('role', 'status');
+  el.innerHTML = '<span>A new version of Splits is ready.</span><button class="btn small primary" data-act="reload">Reload</button>';
+  document.body.appendChild(el);
+}
+
 // ---------- boot ----------
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  registerSW();
   S.fb = await initFirebase();
   if (localStorage.getItem('splits.mode') === 'local') return startUser({ uid: 'local', displayName: '', email: '' }, true);
   if (!S.fb) return renderSignIn();
@@ -456,8 +476,8 @@ function viewToday() {
   if (!notes.length) notes.push(S.ic ? 'Sync your watch to see today’s readiness.' : 'Connect intervals.icu to have every run checked automatically.');
 
   const tp = main && targets[main.id], c = main && main.check;
-  const rows = c && c.type === 'reps' && !c.pace ? [['Effort', 'Hard, 8 out of 10: by feel, not pace'], ['Reps', `${c.n} × ${c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min'}`], ['Recovery', c.rest || 'jog back'], ['Laps', 'Press lap at the start and end of each rep']]
-    : c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], c.sec ? ['Distance per rep', `about ${Math.round(c.sec / tp.pace * 1000 / 10) * 10} m`] : ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}`], ['Recovery', c.rest], ...(c.sec ? [['Laps', 'Press lap at the start and end of each rep']] : [])]
+  const rows = c && c.type === 'reps' && !c.pace ? [['Effort', 'Hard, 8 out of 10: by feel, not pace'], ['Reps', `${c.n} × ${c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min'}`], ['Recovery', c.rest || 'jog back'], ['Laps', 'Automatic if you run the workout from your watch; otherwise press lap at each rep']]
+    : c && c.type === 'reps' ? [['Rep pace', pace(tp.pace) + ' /km'], c.sec ? ['Distance per rep', `about ${Math.round(c.sec / tp.pace * 1000 / 10) * 10} m`] : ['Per 400 m lap', pace(tp.pace * 0.4)], ['Reps', `${c.n} × ${(c.sec ? (c.sec % 60 ? c.sec + ' s' : c.sec / 60 + ' min') : c.dist >= 1000 ? c.dist / 1000 + ' km' : c.dist + ' m')}`], ['Recovery', c.rest], ...(c.sec ? [['Laps', 'Automatic if you run the workout from your watch; otherwise press lap at each rep']] : [])]
     : c && c.type === 'tempo' ? [['Pace', pace(tp.pace) + ' /km'], ['Time at pace', c.min + ' min' + (c.blocks > 1 ? ` in ${c.blocks} blocks` : '')], ['Feel', 'Short sentences']]
     : c && c.type === 'prog' ? [['Distance', `${c.km} km`], ['Faster part', `${(c.blocks || 1) > 1 ? c.blocks + ' × ' : ''}${c.fast} km at ${pace(tp.pace)} /km`], ['The rest', `easy, under ${capFor(today, 'long')} bpm`]]
     : c && (c.type === 'easy' || c.type === 'long') ? [['Heart rate', `under ${capFor(today, c.type)} bpm`], ['Pace', 'whatever that allows'], ['Feel', 'Full sentences']] : [];
@@ -605,7 +625,7 @@ function viewSettings() {
     <p class="muted">${S.local ? 'Using Splits on this device only, without an account.' : `Signed in as ${esc(S.user.email)}.`}</p>
     <div class="actions left">${S.local ? (S.fb ? '<button class="btn" data-act="leave-local">Sign in with Google instead</button>' : '') : '<button class="btn" data-act="signout">Sign out</button>'}<button class="btn danger" data-act="wipe">Delete my data</button></div>
   </section>
-  <p class="note center">Splits ${VERSION}. Not medical advice: check with a doctor if you have an injury or a heart condition.</p>`;
+  <p class="note center">Splits ${VERSION} · build ${BUILD === '__BUILD__' ? 'local' : BUILD} <button class="btn link small" data-act="check-update">Check for updates</button><br>Not medical advice: check with a doctor if you have an injury or a heart condition.</p>`;
 }
 
 // ---------- move dialog ----------
@@ -865,6 +885,8 @@ document.addEventListener('click', async e => {
     case 'local': localStorage.setItem('splits.mode', 'local'); startUser({ uid: 'local' }, true); break;
     case 'leave-local': localStorage.removeItem('splits.mode'); location.reload(); break;
     case 'refresh': refresh(); break;
+    case 'reload': location.reload(); break;
+    case 'check-update': { const r = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (r) { await r.update().catch(() => {}); } setTimeout(() => { if (!document.querySelector('.updatebar')) toast(`You're on the latest version (build ${BUILD === '__BUILD__' ? 'local' : BUILD}).`); }, 2500); break; }
     case 'move': case 'edit': openEditor(id); break;
     case 'add-session': openEditor(null, b.dataset.date); break;
     case 'add-race': openRace(null); break;

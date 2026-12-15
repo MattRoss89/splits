@@ -37,6 +37,11 @@ jobs:
     if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp the build number
+        run: |
+          BUILD="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          sed -i "s/__BUILD__/$BUILD/g" public/js/version.js public/sw.js
+          echo "Build $BUILD"
       - name: Deploy to Firebase Hosting
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
