@@ -45,6 +45,8 @@ jobs:
           projectId: ${{ vars.FIREBASE_PROJECT_ID }}
           channelId: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'live' }}
           expires: 7d
+          # previews only build the app site; live deploys also update the old address's redirect
+          target: ${{ github.event_name == 'pull_request' && 'splitsrun' || '' }}
           entryPoint: .
       # Optional: set the repo variable DEPLOY_RULES to true once the service account has the
       # Firebase Rules Admin and Service Usage Consumer roles. Until then, paste firestore.rules
