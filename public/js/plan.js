@@ -102,7 +102,7 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   const list = [...outWeeks.values()].sort((a, b) => a.n - b.n);
   list.forEach(w => w.sessions.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   if (!list.length) errors.push('No usable sessions found.');
-  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '' })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
   // race sessions with no races list still count down
   if (!races.length) list.forEach(w => w.sessions.filter(s => s.kind === 'race').forEach(s => races.push({ name: s.title, date: s.date, distanceKm: s.check && s.check.dist ? s.check.dist / 1000 : null, goal: '' })));
   const plan = {
@@ -189,12 +189,16 @@ export function exportPlan(plan) {
 
 // ---------- generator ----------
 // profile: { restHR, maxHR, best: { km, time }, runsPerWeek, strengthDays, longDay, longRunKm }
-// goal:    { name, km, date, time? }
+// input:   { races: [{ name, km, date, time?, priority: 'A' | 'B' }] }  (or one race: { name, km, date, time })
+//   The plan builds to the last race. Earlier races get a short taper and recovery days:
+//   'A' races (main) a fuller one, 'B' races (tune-ups) a lighter one. km 0 = an event with no distance (e.g. Hyrox).
 export const DISTANCES = [
-  { km: 5, label: '5K' }, { km: 10, label: '10K' }, { km: 21.1, label: 'Half marathon' },
-  { km: 42.2, label: 'Marathon' }, { km: 56, label: 'Ultra (56 km)' },
+  { km: 5, label: '5K' }, { km: 10, label: '10K' }, { km: 15, label: '15K' }, { km: 21.1, label: 'Half marathon' },
+  { km: 30, label: '30K' }, { km: 42.2, label: 'Marathon' }, { km: 56, label: 'Ultra (56 km)' }, { km: 0, label: 'Other event (no distance)' },
 ];
-const LONG_CAP = km => km <= 5 ? 14 : km <= 10 ? 18 : km <= 21.1 ? 24 : km <= 42.2 ? 32 : 34;
+const LONG_CAP = km => km <= 5 ? 14 : km <= 10 ? 18 : km <= 21.1 ? 24 : km <= 30 ? 28 : km <= 42.2 ? 32 : 34;
+const RECOVERY = km => !km ? 2 : km <= 5 ? 1 : km <= 10 ? 2 : km <= 21.1 ? 3 : km <= 30 ? 4 : km <= 42.2 ? 6 : 8;
+const distLabel = km => (DISTANCES.find(d => d.km === km) || {}).label || `${km} km`;
 
 function rolesFor(runs, longDay) {
   const sun = longDay !== 'Sat';
@@ -212,45 +216,77 @@ const STRENGTH = {
   B: 'Strength B · swing, pull-up or row, single-leg deadlift, suitcase carry, dead hang',
 };
 
-export function generatePlan(profile, goal, today = todayYmd()) {
-  const errors = [];
-  const goalKm = +goal.km;
-  if (!goalKm) errors.push('Choose a goal race distance.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(goal.date || '')) errors.push('Choose the race date.');
+export function normaliseRaces(input) {
+  const list = Array.isArray(input) ? input : input && Array.isArray(input.races) ? input.races : input ? [input] : [];
+  return list.map(r => ({
+    name: String(r.name || '').trim(), km: r.km === '' || r.km == null ? null : +r.km, date: String(r.date || ''),
+    time: String(r.time || '').trim(), priority: r.priority === 'B' ? 'B' : 'A',
+  })).filter(r => r.name || r.date || r.time);
+}
+
+export function generatePlan(profile, input, today = todayYmd()) {
+  const errors = [], warnings = [];
+  let races = normaliseRaces(input);
+  races.forEach((r, i) => {
+    const label = r.name || `Race ${i + 1}`;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) errors.push(`${label}: choose a date.`);
+    if (r.km == null || isNaN(r.km)) errors.push(`${label}: choose a distance.`);
+    if (r.time && !parseTime(r.time)) errors.push(`${label}: write the goal time like 39:00 or 1:25:00.`);
+  });
+  if (!races.length) errors.push('Add at least one race.');
   const best = profile.best && profile.best.km && profile.best.time ? profile.best : null;
   if (!best) errors.push('Add a recent race or time-trial result so the paces fit you.');
   if (errors.length) return { errors };
 
-  const raceMon = mondayOf(goal.date);
+  races = races.map((r, i) => ({ ...r, name: r.name || (r.km ? distLabel(r.km) : `Race ${i + 1}`), secs: r.time ? parseTime(r.time) : null }))
+    .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const seen = new Set();
+  races = races.filter(r => { if (seen.has(r.date)) { warnings.push(`${r.name} is on the same day as another race and was left out.`); return false; } seen.add(r.date); return true; });
+
   let start = dayIndex(today) === 0 ? today : addDays(mondayOf(today), 7); // week 1 starts on the next Monday
+  const past = races.filter(r => r.date < start);
+  past.forEach(r => warnings.push(`${r.name} is before the plan starts, so it isn't in the plan.`));
+  races = races.filter(r => r.date >= start);
+  if (!races.length) return { errors: ['All the races are before the plan would start.'] };
+
+  const final = races[races.length - 1];
+  const withKm = races.filter(r => r.km > 0);
+  if (!withKm.length) return { errors: ['Give at least one race a distance, so the paces can be set.'] };
+  // paces are aimed at the last main race with a distance (or failing that, the last race with one)
+  const target = [...withKm].reverse().find(r => r.priority === 'A') || withKm[withKm.length - 1];
+  const goalKm = target.km;
+  const finalKm = final.km || goalKm;
+  const raceMon = mondayOf(final.date);
   let nWeeks = Math.floor(daysBetween(start, raceMon) / 7) + 1;
-  const warnings = [];
-  if (nWeeks < 4) return { errors: ['The race is less than four weeks away: too soon for a full plan.'] };
-  if (nWeeks > 24) { start = addDays(raceMon, -23 * 7); nWeeks = 24; warnings.push(`The plan is 24 weeks long and starts on ${start}. Until then, keep running easily.`); }
+  if (nWeeks < 4) return { errors: [`${final.name} is less than four weeks away: too soon for a full plan.`] };
+  if (nWeeks > 24) { start = addDays(raceMon, -23 * 7); nWeeks = 24; warnings.push(`The plan is 24 weeks long and starts on ${start}. Until then, keep running easily.`); races = races.filter(r => { if (r.date < start) { warnings.push(`${r.name} is before the plan starts, so it isn't in the plan.`); return false; } return true; }); }
 
   // paces
   const t5now = riegel(best.time, best.km, 5);
-  const goalTime = goal.time ? parseTime(goal.time) : null;
-  const t5goal = goalTime ? Math.min(t5now, riegel(goalTime, goalKm, 5)) : t5now * 0.97;
+  const goalT = target.secs || ([...withKm].reverse().find(r => r.secs) ? (r => riegel(r.secs, r.km, goalKm))([...withKm].reverse().find(r => r.secs)) : null);
+  const t5goal = goalT ? Math.min(t5now, riegel(goalT, goalKm, 5)) : t5now * 0.97;
   const p5now = t5now / 5, p5goal = t5goal / 5;
-  const racePace = goalTime ? goalTime / goalKm : riegel(t5goal, 5, goalKm) / goalKm;
+  const racePaceFor = r => r.km ? (r.secs ? r.secs / r.km : riegel(t5goal, 5, r.km) / r.km) : null;
+  // sharpening sessions never go slower than marathon pace (an ultra's race pace is too slow to train at)
+  const mPace = riegel(t5goal, 5, 42.2) / 42.2;
+  const racePace = Math.min(racePaceFor(final) || racePaceFor(target), mPace);
   const cap = profile.easyCap || null;
 
   const roles = rolesFor(profile.runsPerWeek || 4, profile.longDay || 'Sun');
   const strengthDays = (profile.strengthDays | 0) >= 2 ? ['Mon', 'Wed'] : (profile.strengthDays | 0) === 1 ? ['Wed'] : [];
-  const taperWeeks = goalKm >= 21 ? 2 : 1; // includes race week
+  const taperWeeks = finalKm >= 21 ? 2 : 1; // includes race week
   const buildWeeks = nWeeks - taperWeeks;
   const baseEnd = Math.max(1, Math.round(buildWeeks * 0.35));
   const peakStart = Math.max(baseEnd + 1, Math.round(buildWeeks * 0.75) + 1);
-  const longCap = LONG_CAP(goalKm);
+  const longCap = LONG_CAP(Math.max(...withKm.map(r => r.km)));
   let long = clamp(+profile.longRunKm || 8, 5, longCap);
   // grow the long run evenly so it reaches its cap in the last build week, by at most 2 km a week
   let growWeeks = 0;
   for (let n = 2; n <= buildWeeks; n++) if (!(n % 4 === 0 && nWeeks >= 10)) growWeeks++;
   const inc = clamp((longCap - long) / Math.max(1, growWeeks), 0, 2);
-  const raceDay = DAYS[dayIndex(goal.date)];
 
-  const weeks = [];
+  const weeks = [], all = [];
+  const dateOf = (n, day) => addDays(start, (n - 1) * 7 + DAYS.indexOf(day));
   for (let n = 1; n <= nWeeks; n++) {
     const raceWeek = n === nWeeks, taper = n > buildWeeks;
     const deload = !taper && n > 1 && n % 4 === 0 && nWeeks >= 10;
@@ -264,7 +300,7 @@ export function generatePlan(profile, goal, today = todayYmd()) {
     const longKm = Math.round(taper ? long * 0.65 : deload ? long * 0.75 : long);
 
     const sessions = [];
-    const add = (day, kind, title, check, details) => sessions.push({ day, kind, title, check, details });
+    const add = (day, kind, title, check, details) => sessions.push({ date: dateOf(n, day), kind, title, check, details, role: '' });
 
     // quality: intervals
     let int;
@@ -273,7 +309,8 @@ export function generatePlan(profile, goal, today = todayYmd()) {
     else if (n <= baseEnd) int = { n: deload ? 5 : 6 + Math.min(2, n - 1), dist: 400, pace: Math.round(p5 - 3), rest: '90 s jog' };
     else if (n >= peakStart && goalKm >= 10) {
       const spec = goalKm <= 10 ? { n: 4, dist: 2000 } : goalKm <= 21.1 ? { n: 3, dist: 3000 } : { n: 3, dist: 5000 };
-      int = { ...spec, pace: Math.round(goalKm <= 10 ? racePace : goalKm <= 21.1 ? racePace : racePace - 5), rest: '2 min jog' };
+      const tp = Math.min(racePaceFor(target), mPace);
+      int = { ...spec, n: deload ? spec.n - 1 : spec.n, pace: Math.round(goalKm <= 21.1 ? tp : goalKm <= 42.2 ? tp - 5 : tp), rest: '2 min jog' };
     } else {
       const menu = [{ n: 5, dist: 1000, d: 0 }, { n: 6, dist: 800, d: -3 }, { n: 4, dist: 1200, d: 2 }];
       const m = menu[n % 3];
@@ -307,37 +344,84 @@ export function generatePlan(profile, goal, today = todayYmd()) {
       add(d, 'strength', `${i === 0 ? STRENGTH.A : STRENGTH.B} · ${sets}`, null, 'Stop 2–3 reps short of failure. No heavy legs in the two days before a key run.');
     });
 
-    // race week: the race replaces whatever was on its day, and the day before is easy
-    if (raceWeek) {
-      for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i].day === raceDay) sessions.splice(i, 1);
-      const before = DAYS[(DAYS.indexOf(raceDay) + 6) % 7];
-      for (let i = sessions.length - 1; i >= 0; i--) if (sessions[i].day === before && sessions[i].kind !== 'rest') sessions.splice(i, 1);
-      if (DAYS.indexOf(before) > DAYS.indexOf(roles.int)) add(before, 'run', 'Shake-out: 15–20 min easy + 4 strides', { type: 'easy' });
-      const goalTxt = goalTime ? `: goal ${goal.time} (${pace(racePace)} /km)` : '';
-      add(raceDay, 'race', `${goal.name || 'Race'}${goalTxt}`, { type: 'race', dist: Math.round(goalKm * 1000) });
-    }
-
-    // rest days
-    DAYS.forEach(d => { if (!sessions.some(s => s.day === d)) add(d, 'rest', 'Rest: walk, stretch, sleep', null); });
-
-    const focus = raceWeek ? `Race week. Keep everything short and easy, eat well and sleep. Race pace is ${pace(racePace)} /km.`
+    const fp = racePaceFor(final);
+    const focus = raceWeek ? `Race week for ${final.name}. Keep everything short and easy, eat well and sleep.${fp ? ` Race pace is ${pace(fp)} /km.` : ''}`
       : taper ? 'Taper: less running, a little speed kept. You should feel fresher every day.'
       : deload ? 'Lighter week so the last three weeks of work can sink in.'
       : n === 1 ? `Settle in. Easy runs stay under ${cap || 'your'} bpm, even if that feels slow.`
       : n <= baseEnd ? 'Base: build the easy running; short, fast reps keep your legs quick.'
       : n >= peakStart ? 'Peak: race-specific sessions at goal pace. Recover well between them.'
       : 'Build: longer reps and tempos. If a key session misses its pace, the next one holds that pace.';
-    weeks.push({ n, phase, focus, sessions });
+    weeks.push({ n, phase, focus, sessions: [] });
+    all.push(...sessions);
   }
 
+  // ---- fit every race in: the race, an easy day before, a short taper, and recovery after ----
+  const isQuality = s => s.check && (s.check.type === 'reps' || s.check.type === 'tempo');
+  const isLong = s => s.check && s.check.type === 'long';
+  const on = d => all.filter(s => s.date === d);
+  const drop = pred => { for (let i = all.length - 1; i >= 0; i--) if (pred(all[i])) all.splice(i, 1); };
+  const easyRun = (date, title) => all.push({ date, kind: 'run', title, check: { type: 'easy' } });
+  for (const r of races) {
+    const main = r.priority === 'A';
+    const km = r.km || 0;
+    const rec = main ? RECOVERY(km) : Math.ceil(RECOVERY(km) / 2);
+    const taperDays = main ? (km >= 21 ? 4 : 3) : 2;
+    // the race itself
+    drop(s => s.date === r.date);
+    const rp = racePaceFor(r);
+    const goalTxt = r.time ? `: goal ${r.time}${rp ? ` (${pace(rp)} /km)` : ''}` : '';
+    all.push({ date: r.date, kind: 'race', title: `${r.name}${goalTxt}`, check: km ? { type: 'race', dist: Math.round(km * 1000) } : null, details: main ? '' : 'Tune-up race: race it, but the training around it carries on.' });
+    // the day before: a shake-out (or rest on a three-run week)
+    const before = addDays(r.date, -1);
+    drop(s => s.date === before);
+    if ((profile.runsPerWeek | 0) >= 4) easyRun(before, 'Shake-out: 15–20 min easy + 4 strides');
+    // a short taper: no hard running or heavy legs in the days before
+    for (let d = 2; d <= taperDays; d++) {
+      const day = addDays(r.date, -d);
+      on(day).forEach(s => {
+        if (isQuality(s) && !(d >= 3 && main && km < 21 && s.check.type === 'reps')) Object.assign(s, { title: 'Easy run 30 min + 4 × 20 s strides', check: { type: 'easy' }, details: '' });
+        if (isLong(s)) Object.assign(s, { title: `Easy run ${km >= 21 ? 40 : 30} min`, check: { type: 'easy' }, details: '' });
+        if (s.kind === 'strength') s.title = 'Strength · upper body only, 2 easy sets';
+      });
+    }
+    // long run that week: the race is the long run if it's 15 km or more
+    if (km >= 15 && r !== final) drop(s => isLong(s) && mondayOf(s.date) === mondayOf(r.date));
+    // recovery after
+    const after = addDays(r.date, 1);
+    drop(s => s.date === after);
+    all.push({ date: after, kind: 'rest', title: `Recovery after ${r.name}: walk, stretch, sleep` });
+    for (let d = 2; d <= rec; d++) {
+      const day = addDays(r.date, d);
+      on(day).forEach(s => {
+        if (isQuality(s) || isLong(s)) Object.assign(s, { title: `Easy run ${d <= 2 ? 25 : 35} min`, check: { type: 'easy' }, details: 'Recovery from the race: keep it truly easy.' });
+        if (s.kind === 'strength') s.title = s.title.replace(/· [^·]+$/, '· 2 easy sets');
+      });
+    }
+    // name the race in its week
+    const w = weeks[Math.floor(daysBetween(start, r.date) / 7)];
+    if (w && r !== final) {
+      if (main) w.phase = 'Race week';
+      w.focus = `${r.name} on ${DAYS[dayIndex(r.date)]}${r.time ? `, goal ${r.time}` : ''}. ${main ? 'Easy days before it and proper recovery after.' : 'A tune-up: lighter days either side, training carries on.'} ` + w.focus;
+    }
+  }
+
+  // rest days, then into weeks
+  for (let d = 0; d < nWeeks * 7; d++) {
+    const date = addDays(start, d);
+    if (!all.some(s => s.date === date)) all.push({ date, kind: 'rest', title: 'Rest: walk, stretch, sleep' });
+  }
+  all.forEach(s => { const w = weeks[Math.floor(daysBetween(start, s.date) / 7)]; if (w) w.sessions.push({ date: s.date, kind: s.kind, title: s.title, check: s.check || undefined, details: s.details || undefined }); });
+
   const raw = {
-    name: `${goal.name || DISTANCES.find(d => d.km === goalKm)?.label || goalKm + ' km'} plan`,
+    name: races.length > 1 ? `${final.name} plan (${races.length} races)` : `${final.name} plan`,
     start,
-    races: [{ name: goal.name || 'Race', date: goal.date, distanceKm: goalKm, goal: goal.time || '' }],
+    races: races.map(r => ({ name: r.name, date: r.date, distanceKm: r.km || null, goal: r.time || '', priority: r.priority })),
     weeks,
   };
   const r = normalisePlan(raw, { source: 'generated' });
   r.warnings = [...warnings, ...(r.warnings || [])];
+  r.inputRaces = races.map(({ secs, ...x }) => x);
   return r;
 }
 

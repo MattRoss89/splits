@@ -133,12 +133,24 @@ function startOnboarding(step) {
     step,
     profile: { name: p.name || S.user.name || '', age: p.age || '', restHR: p.restHR || '', maxHR: p.maxHR || '', bestKm: (p.best && p.best.km) || 10, bestTime: p.best ? fmtTime(p.best.time) : '', runsPerWeek: p.runsPerWeek || 4, strengthDays: p.strengthDays ?? 2, longDay: p.longDay || 'Sun', longRunKm: p.longRunKm || 10 },
     keys: { apiKey: (S.keys && S.keys.apiKey) || '', athleteId: (S.keys && S.keys.athleteId) || '' },
-    mode: 'build', goal: { name: '', km: 10, date: '', time: '' }, upload: { start: mondayOf(addDays(todayYmd(), 7)) },
+    mode: 'build', races: prevRaces(), upload: { start: mondayOf(addDays(todayYmd(), 7)) },
     result: null, msg: null, replacing: !!D().plan,
   };
   renderOnboarding();
 }
 
+const blankRace = () => ({ name: '', km: 10, date: '', time: '', priority: 'A' });
+function prevRaces() {
+  const p = D().plan, today = todayYmd();
+  const rs = p && p.source === 'generated' ? (p.races || []).filter(r => r.date >= today) : [];
+  return rs.length ? rs.map(r => ({ name: r.name, km: r.distanceKm || 0, date: r.date, time: r.goal || '', priority: r.priority === 'B' ? 'B' : 'A' })) : [blankRace()];
+}
+function readRaces(scope = document) {
+  return [...scope.querySelectorAll('.racerow')].map(row => {
+    const v = k => row.querySelector(`[data-k=${k}]`).value;
+    return { name: v('name').trim(), km: +v('km'), date: v('date'), time: v('time').trim(), priority: v('priority') };
+  });
+}
 const field = (label, input, hint = '') => `<label class="field"><span>${label}</span>${input}${hint ? `<small>${hint}</small>` : ''}</label>`;
 const num = (name, v, attrs = '') => `<input name="${name}" type="number" inputmode="numeric" value="${esc(v)}" ${attrs}>`;
 const sel = (name, v, opts) => `<select name="${name}">${opts.map(([val, l]) => `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
@@ -173,13 +185,18 @@ function renderOnboarding() {
       <div class="actions"><button type="button" class="btn" data-act="ob-back">Back</button><button type="button" class="btn link" data-act="ob-skip">Skip for now</button><button class="btn primary">Test and continue</button></div>
     </form>`;
   } else if (o.step === 'plan') {
-    const g = o.goal;
     const tab = (k, l) => `<button type="button" class="seg ${o.mode === k ? 'on' : ''}" data-act="ob-mode" data-mode="${k}">${l}</button>`;
     body = `<h2>Your plan</h2><div class="segs">${tab('build', 'Build one for me')}${tab('upload', 'Upload a plan')}</div>
     ${o.mode === 'build' ? `<form class="form" data-form="build">
-      ${field('Race name', `<input name="name" value="${esc(g.name)}" placeholder="e.g. Cape Town 10K">`)}
-      <div class="row2">${field('Distance', sel('km', g.km, DISTANCES.map(d => [d.km, d.label])))}${field('Race date', `<input name="date" type="date" value="${esc(g.date)}" min="${addDays(todayYmd(), 21)}">`)}</div>
-      ${field('Goal time', `<input name="time" value="${esc(g.time)}" placeholder="Optional, e.g. 39:00" inputmode="numeric">`, 'Blank builds from your current fitness, a little faster by race day.')}
+      <p class="muted">Add every race you're aiming at. The plan builds to the latest one; earlier races get a short taper before and recovery after.</p>
+      ${o.races.map((r, i) => `<fieldset class="racerow" data-i="${i}">
+        <legend>Race ${i + 1}${o.races.length > 1 ? `<button type="button" class="btn link small" data-act="ob-delrace" data-i="${i}">Remove</button>` : ''}</legend>
+        ${field('Race name', `<input data-k="name" value="${esc(r.name)}" placeholder="e.g. Two Oceans Half">`)}
+        <div class="row2">${field('Distance', `<select data-k="km">${DISTANCES.map(d => `<option value="${d.km}" ${String(d.km) === String(r.km) ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select>`)}${field('Date', `<input data-k="date" type="date" value="${esc(r.date)}" min="${todayYmd()}">`)}</div>
+        <div class="row2">${field('Goal time', `<input data-k="time" value="${esc(r.time)}" placeholder="Optional, e.g. 39:00" inputmode="numeric">`)}${field('Type', `<select data-k="priority"><option value="A" ${r.priority !== 'B' ? 'selected' : ''}>Main race</option><option value="B" ${r.priority === 'B' ? 'selected' : ''}>Tune-up</option></select>`)}</div>
+      </fieldset>`).join('')}
+      <button type="button" class="btn" data-act="ob-addrace">+ Add another race</button>
+      <p class="note">A blank goal time builds from your current fitness, a little faster by race day. Main races get a fuller taper and more recovery than tune-ups.</p>
       ${o.msg ? `<p class="err">${esc(o.msg)}</p>` : ''}
       <div class="actions"><button type="button" class="btn" data-act="ob-back">Back</button><button class="btn primary">Build my plan</button></div>
     </form>` : `<form class="form" data-form="upload">
@@ -239,9 +256,8 @@ async function onForm(form) {
     return renderOnboarding();
   }
   if (form.dataset.form === 'build') {
-    o.goal = { name: f.name.trim(), km: +f.km, date: f.date, time: f.time.trim() };
-    if (o.goal.time && !parseTime(o.goal.time)) { o.msg = 'Write the goal time like 39:00 or 1:25:00.'; return renderOnboarding(); }
-    const r = generatePlan(D().profile, o.goal);
+    o.races = readRaces(form);
+    const r = generatePlan(D().profile, { races: o.races });
     if (!r.plan) { o.msg = (r.errors || []).join(' '); return renderOnboarding(); }
     o.result = r; o.step = 'review'; return renderOnboarding();
   }
@@ -391,7 +407,7 @@ function viewProgress() {
     ${row('Resting HR, 7 days', r7 ? Math.round(r7) + ' bpm' : '–', r28 ? `28-day ${Math.round(r28)}` : '', r7 && r28 && r7 - r28 >= 3 ? 'warn' : 'ok')}
     ${row('Sleep, 7 days', s7 ? s7.toFixed(1) + ' h' : '–', 'Aim for 7–9', s7 && s7 < 7 ? 'warn' : 'ok')}
   </dl></section>
-  ${(plan.races || []).length ? `<section class="card"><h3>Races</h3><dl class="stats">${plan.races.map(r => row(esc(r.name), r.date < today ? 'Done' : daysBetween(today, r.date) + ' days', fmtDay(r.date, { day: 'numeric', month: 'short', year: 'numeric' }) + (r.goal ? ' · goal ' + esc(r.goal) : ''))).join('')}</dl></section>` : ''}
+  ${(plan.races || []).length ? `<section class="card"><h3>Races</h3><dl class="stats">${plan.races.map(r => row(esc(r.name), r.date < today ? 'Done' : daysBetween(today, r.date) + ' days', fmtDay(r.date, { day: 'numeric', month: 'short', year: 'numeric' }) + (r.goal ? ' · goal ' + esc(r.goal) : '') + (r.priority === 'B' ? ' · tune-up' : ''))).join('')}</dl></section>` : ''}
   <section class="card"><h3>Recent activities</h3><ul class="recent">${recent.map(a => `<li><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short' })}</span><span>${esc(actLabel(a))}</span><span class="mono">${a.avgHR ? a.avgHR + ' bpm' : ''}</span></li>`).join('') || '<li class="muted">No activities yet.</li>'}</ul></section>`;
 }
 
@@ -490,8 +506,10 @@ document.addEventListener('click', async e => {
     case 'ob-back': { const o = S.ob; o.msg = null; o.step = o.step === 'review' ? 'plan' : o.step === 'plan' ? (o.replacing ? (S.ob = null, null) : 'intervals') : o.step === 'intervals' ? (o.replacing ? (S.ob = null, null) : 'about') : 'about'; if (!S.ob) render(); else renderOnboarding(); break; }
     case 'ob-cancel': S.ob = null; render(); break;
     case 'ob-skip': if (D().plan) { S.ob = null; render(); } else { S.ob.msg = null; S.ob.step = 'plan'; renderOnboarding(); } break;
-    case 'ob-mode': S.ob.mode = b.dataset.mode; S.ob.msg = null; renderOnboarding(); break;
+    case 'ob-mode': if (document.querySelector('.racerow')) S.ob.races = readRaces(); S.ob.mode = b.dataset.mode; S.ob.msg = null; renderOnboarding(); break;
     case 'ob-start': startPlan(); break;
+    case 'ob-addrace': S.ob.races = [...readRaces(), blankRace()]; S.ob.msg = null; renderOnboarding(); break;
+    case 'ob-delrace': { const rs = readRaces(); rs.splice(+b.dataset.i, 1); S.ob.races = rs.length ? rs : [blankRace()]; renderOnboarding(); break; }
   }
 });
 document.addEventListener('change', e => {

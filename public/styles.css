@@ -169,3 +169,8 @@ input[type=file]{padding:9px}
 .sheetdlg{border:0;border-radius:16px;padding:18px;width:min(92vw,440px);background:var(--bib);color:var(--ink)}
 .sheetdlg::backdrop{background:rgba(0,0,0,.45)}
 @media (max-width:380px){.row2{grid-template-columns:1fr}}
+.racerow{border:1px solid var(--rule);border-radius:12px;padding:12px 14px 14px;margin:0;display:grid;gap:12px;background:var(--bib)}
+.racerow legend{font:500 .72rem/1 var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--track);padding:0 6px;display:flex;align-items:center;gap:8px}
+.racerow legend .btn{min-height:0;padding:0;font-size:.8rem;text-transform:none;letter-spacing:0}
+.row2>*{min-width:0}
+input[type=date]{min-width:0;max-width:100%;-webkit-appearance:none;appearance:none}

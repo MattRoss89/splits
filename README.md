@@ -60,7 +60,7 @@ From then on, Splits reads runs, laps, resting HR, HRV and sleep. "Send the next
 
 ## Plans
 
-- **Built for you:** from the athlete's recent race time, resting and max HR, runs per week (3–6), strength sessions (0–2), long-run day and goal race (5K to ultra). The plan has base, build, peak and taper phases, a lighter week every fourth week, and a long run that grows to the race's cap. Paces move from current fitness toward goal pace.
+- **Built for you:** from the athlete's recent race time, resting and max HR, runs per week (3–6), strength sessions (0–2), long-run day and one or more races. Each race has a name, a distance (5K to ultra, or an event with no distance such as Hyrox), a date, an optional goal time, and a type: main race or tune-up. The plan builds to the latest race. Earlier races get an easy day before, a short taper, and 1–8 recovery days after, depending on the distance; main races get more than tune-ups. The plan has base, build, peak and taper phases, a lighter week every fourth week, and a long run that grows to the race's cap. Paces move from current fitness toward goal pace.
 - **Uploaded:** a CSV or JSON file from a coach. See `public/docs/plan-format.html`, `public/plans/template.csv` and `public/plans/example-10k.json`. Any plan can be downloaded from Settings in the same format, edited and uploaded again.
 - **Adaptive pacing:** if an interval or tempo session misses its target, the next session of that kind holds the pace instead of getting faster.
 

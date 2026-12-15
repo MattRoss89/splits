@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { generatePlan, normalisePlan, planFromCSV, allSessions } from '../public/js/plan.js';
 import { runChecks, workoutFor } from '../public/js/checks.js';
+import { addDays } from '../public/js/util.js';
 
 const profile = { restHR: 50, maxHR: 199, best: { km: 10, time: 2375 }, runsPerWeek: 5, strengthDays: 2, longDay: 'Sun', longRunKm: 14, easyCap: 155 };
 
@@ -62,4 +63,34 @@ test('rep sessions are checked lap by lap and a miss holds the next pace', () =>
   const w = workoutFor(ss[0], r.targets, { cap: 155, maxHR: 199 });
   assert.match(w.description, /Main Set 6x/);
   assert.match(w.description, /60-78% HR/);
+});
+
+test('several races: each lands on its day with an easy day before and recovery after', () => {
+  const r = generatePlan(profile, { races: [
+    { name: 'Bay to Bay', km: 30, date: '2027-01-17', time: '2:10:00', priority: 'B' },
+    { name: 'Half', km: 21.1, date: '2027-02-28', time: '1:25:00', priority: 'A' },
+    { name: 'Hyrox', km: 0, date: '2027-03-27', priority: 'A' },
+    { name: 'Two Oceans', km: 56, date: '2027-04-04', time: '5:00:00', priority: 'A' },
+  ] }, '2026-12-15');
+  assert.deepEqual(r.errors, []);
+  const ss = allSessions(r.plan);
+  assert.equal(r.plan.races.length, 4);
+  assert.equal(ss.at(-1).date, '2027-04-04');
+  for (const race of r.plan.races) {
+    const day = ss.filter(s => s.date === race.date);
+    assert.equal(day.length, 1);
+    assert.equal(day[0].kind, 'race');
+    const dayBefore = ss.filter(s => s.date === addDays(race.date, -1));
+    assert.ok(dayBefore.every(s => !s.check || s.check.type === 'easy'), race.name + ' day before');
+    if (race.date < '2027-04-04') assert.ok(ss.some(s => s.date === addDays(race.date, 1) && /^Recovery/.test(s.title)), race.name + ' recovery');
+  }
+  // no hard sessions in the two days after the half
+  for (const d of [1, 2]) assert.ok(ss.filter(s => s.date === addDays('2027-02-28', d)).every(s => !s.check || s.check.type === 'easy'));
+  assert.equal(new Set(ss.map(s => s.id)).size, ss.length);
+});
+
+test('race input mistakes are reported', () => {
+  assert.ok(generatePlan(profile, { races: [{ name: 'A', km: 10, date: '' }] }, '2026-12-15').errors.length);
+  assert.ok(generatePlan(profile, { races: [{ name: 'A', km: 10, date: '2027-03-01', time: 'fast' }] }, '2026-12-15').errors.length);
+  assert.ok(generatePlan(profile, { races: [{ name: 'Hyrox', km: 0, date: '2027-03-01' }] }, '2026-12-15').errors.length);
 });
