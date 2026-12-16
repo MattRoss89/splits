@@ -244,8 +244,6 @@ dialog.wide{max-width:560px}
 .lessons{background:color-mix(in srgb,var(--track) 8%,transparent);border-radius:10px;padding:8px 10px;margin:6px 0}
 .lessons p{margin:2px 0}
 .gutchips{display:flex;gap:6px}
-.chip{border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer}
-.chip.on{background:var(--track);color:#fff;border-color:var(--track)}
 .gut.good{color:var(--ok)}.gut.bad{color:var(--warn)}
 .liftex{border-top:1px dotted var(--rule);padding:8px 0}
 .liftex .exname{flex:1;font-weight:600}
