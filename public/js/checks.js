@@ -182,13 +182,14 @@ export function sessionText(s, targets) {
   return s.title.replace('{p}', tp ? pace(tp.pace) + ' /km' : s.check && s.check.pace ? pace(s.check.pace) + ' /km' : 'target pace');
 }
 
-export function workoutFor(s, targets, { cap, maxHR, longCap }) {
+export function workoutFor(s, targets, { cap, maxHR, longCap, raceDesc }) {
   if (s.kind === 'rest') return null;
   const name = sessionText(s, targets);
   // long runs use the long-run cap when there is one
   const capNow = longCap && s.check && (s.check.type === 'long' || s.check.type === 'prog') ? longCap : cap;
   const hi = maxHR ? Math.min(85, Math.round(capNow / maxHR * 100)) : 75;
   const EASY = `60-${hi}% HR`, REC = `55-${hi - 5}% HR intensity=recovery`;
+  if (s.kind === 'race' && raceDesc) return { id: s.id, date: s.date, type: 'Run', name, description: raceDesc };
   if (s.kind === 'strength') return { id: s.id, date: s.date, type: 'WeightTraining', name, description: [name, s.details].filter(Boolean).join('\n\n') };
   if (s.kind === 'hybrid') return { id: s.id, date: s.date, type: 'Workout', name, description: [name, s.details].filter(Boolean).join('\n\n') };
   const c = s.check, tp = targets[s.id];

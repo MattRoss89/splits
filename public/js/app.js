@@ -8,6 +8,7 @@ import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, P
 
 import { VERSION, BUILD } from './version.js';
 import { CHANGES } from './changelog.js';
+import { racePacing, raceWorkout, needsFuel, fuelLessons, weekSummary, strengthTemplate, lastLift, liftProgress, setsText, parseGPX, fillElevation, courseProfile } from './extras.js';
 const $ = s => document.querySelector(s);
 const root = $('#app');
 
@@ -536,6 +537,8 @@ function viewToday() {
     ${main && main.details ? `<p class="details">${esc(main.details)}</p>` : ''}
     ${sheet}
     <p class="also"><button class="btn link small" data-act="timeoff">${offToday ? 'Change time off' : 'Sick or taking time off?'}</button></p>
+    ${main && main.kind === 'strength' ? `<div class="actions left"><button class="btn small primary" data-act="lifts" data-id="${main.id}">${(D().prog.lifts || {})[main.id] ? 'Edit logged sets' : 'Log sets'}</button></div>` : ''}
+    ${main && needsFuel(main) ? `<div class="actions left"><button class="btn small" data-act="fuel" data-id="${main.id}">${(D().prog.fuel || {})[main.id] ? 'Edit fuelling log' : 'Log fuelling'}</button></div>` : ''}
     ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="edit" data-id="${main.id}">Move or change</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
     ${others.length ? `<p class="also">Also today: ${others.map(s => `<b>${esc(plain(s))}</b>`).join(', ')}.</p>` : ''}
     ${swappedToday ? `<div class="actions left"><button class="btn small" data-act="unswap" data-id="${swappedToday.id}">Undo swap: back to the planned session</button></div>` : ''}
@@ -543,6 +546,8 @@ function viewToday() {
     ${stamp}
     <div class="coach">${notes.map(p => `<p>${esc(p)}</p>`).join('')}</div>
   </section>
+  ${raceSoonCard()}
+  ${weekCard()}
   ${checkin}
   ${installCard(true)}
   ${S.ic ? `<section class="card"><h3>Your watch</h3><p class="muted">Sends the next 14 days of sessions to intervals.icu, which puts them on your Garmin at its next sync.</p><button class="btn primary" data-act="send">Send the next 14 days to my watch</button></section>`
@@ -564,7 +569,7 @@ function viewPlan() {
       const r = results[s.id] || { status: 'none' }, auto = r.status !== 'none', moved = s.date !== s.date0;
       const box = s.kind === 'rest' || (s.off && !auto) ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
       return `<li class="${s.kind}${s.date === today ? ' today' : ''}${s.off && !auto ? ' off' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
-        <span class="t">${s.off && !auto ? `<span class="offtag">Off · ${OFF_LABEL[s.off] || s.off}</span>` : ''}${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date, s.check.type)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
+        <span class="t">${s.off && !auto ? `<span class="offtag">Off · ${OFF_LABEL[s.off] || s.off}</span>` : ''}${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date, s.check.type)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}${(D().prog.lifts || {})[s.id] ? `<span class="res">Logged: ${esc((D().prog.lifts[s.id].items || []).map(it => it.ex + ' ' + setsText(it.sets)).slice(0, 2).join('; '))}${(D().prog.lifts[s.id].items || []).length > 2 ? '…' : ''}</span>` : ''}${(D().prog.fuel || {})[s.id] ? `<span class="res">Fuel: ${esc(D().prog.fuel[s.id].during || D().prog.fuel[s.id].before || '')} · gut ${D().prog.fuel[s.id].gut || '–'}</span>` : ''}</span>
         <button class="icon" data-act="edit" data-id="${s.id}" aria-label="Edit or move">⋯</button></li>`;
     }).join('');
     const work = list.filter(s => s.kind !== 'rest' && !(s.off && results[s.id].status === 'none'));
@@ -614,6 +619,19 @@ function viewProgress() {
     ${row('Body Battery, 7 days', b7 != null ? Math.round(b7) : '–', b7 == null ? 'Add it in Today’s check-in' : 'Morning level', b7 != null && b7 < 50 ? 'warn' : 'ok')}
   </dl></section>
   ${(plan.races || []).length ? `<section class="card"><h3>Races</h3><dl class="stats">${plan.races.map(r => row(esc(r.name), r.date < today ? 'Done' : daysBetween(today, r.date) + ' days', fmtDay(r.date, { day: 'numeric', month: 'short', year: 'numeric' }) + (r.goal ? ' · goal ' + esc(r.goal) : '') + (r.priority === 'B' ? ' · tune-up' : ''))).join('')}</dl></section>` : ''}
+  ${(() => {
+    const ws = Array.from({ length: 6 }, (_, k) => addDays(mondayOf(today), -7 * k)).filter(x => x >= plan.start);
+    const rows = ws.map(x => ({ x, w: weekSummary({ ss, results, acts: S.acts, ticks: D().prog.ticks, weekStart: x }) })).filter(r => r.w.planned);
+    return rows.length ? `<section class="card"><h3>Weeks</h3><div class="tbl"><table><thead><tr><th>Week of</th><th>km</th><th>Done</th><th>Key</th><th>Easy</th></tr></thead><tbody>${rows.map(({ x, w }) => `<tr><td>${fmtDay(x, { day: 'numeric', month: 'short' })}${x === mondayOf(today) ? ' <small>(this week)</small>' : ''}</td><td class="mono">${w.km}</td><td class="mono">${w.done}/${w.planned}</td><td class="mono">${w.keyN ? w.keyHit + '/' + w.keyN : '–'}</td><td class="mono">${w.easyN ? w.easyOk + '/' + w.easyN : '–'}</td></tr>`).join('')}</tbody></table></div></section>` : '';
+  })()}
+  ${(() => {
+    const lp = liftProgress(D().prog.lifts);
+    return lp.length ? `<section class="card"><h3>Strength</h3><dl class="stats">${lp.slice(0, 12).map(e => `<div class="row"><dt>${esc(e.ex)}</dt><dd>${esc(setsText(e.lastSets))}<small>${e.count} session${e.count > 1 ? 's' : ''}${e.change != null ? ` · ${e.change >= 0 ? '+' : ''}${e.change}% since the first` : ''}</small></dd></div>`).join('')}</dl></section>` : '';
+  })()}
+  ${(() => {
+    const fl = fuelLessons(D().prog.fuel).all;
+    return fl.length ? `<section class="card"><h3>Fuelling</h3><ul class="recent">${fl.slice(0, 8).map(f => `<li><span class="mono">${fmtDay(f.date, { day: 'numeric', month: 'short' })}</span><span>${esc([f.before, f.during].filter(Boolean).join(' · ') || f.title)}</span><span class="gut ${f.gut}">${{ good: 'Good', ok: 'OK', bad: 'Bad' }[f.gut]}</span></li>`).join('')}</ul></section>` : '';
+  })()}
   <section class="card"><h3>Recent activities</h3><ul class="recent">${recent.map(a => `<li><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short' })}</span><span>${esc(actLabel(a))}</span><span class="mono">${a.avgHR ? a.avgHR + ' bpm' : ''}</span></li>`).join('') || '<li class="muted">No activities yet.</li>'}</ul></section>`;
 }
 
@@ -690,6 +708,7 @@ function openEditor(id, newDate) {
   dlg.className = 'sheetdlg';
   dlg.innerHTML = `<form method="dialog" class="form" novalidate>
     <h3>${isNew ? 'Add a session' : 'Edit session'}</h3>
+    ${!isNew && (raw.kind === 'strength' || needsFuel(cur)) ? `<div class="actions left">${raw.kind === 'strength' ? `<button type="button" class="btn small" data-open="lifts">Log sets</button>` : ''}${needsFuel(cur) ? `<button type="button" class="btn small" data-open="fuel">Fuelling log</button>` : ''}</div>` : ''}
     <div class="row2">${field('Date', `<input type="date" name="date" value="${date}" min="${plan.start}">`, !isNew && cur.date !== cur.date0 ? `Planned for ${fmtDay(cur.date0, { weekday: 'short', day: 'numeric', month: 'short' })}` : '')}${field('Type', `<select name="kind">${opt(KIND_LABELS, raw.kind)}</select>`)}</div>
     ${field('What to do', `<input name="title" value="${esc(raw.title)}" placeholder="e.g. 6 × 800 m at {p}, 75 s jog">`, 'Write {p} where the target pace should show.')}
     ${field('How it’s checked', `<select name="check">${opt(CHECK_LABELS, c.type || '')}</select>`)}
@@ -708,6 +727,7 @@ function openEditor(id, newDate) {
   </form>`;
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
+  form.addEventListener('click', e => { const o = e.target.closest('[data-open]'); if (!o) return; dlg.close('cancel'); setTimeout(() => o.dataset.open === 'lifts' ? openLifts(id) : openFuel(id), 50); });
   const show = () => { const t = form.check.value; form.querySelectorAll('[data-for]').forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(t); }); };
   form.check.addEventListener('change', show);
   form.kind.addEventListener('change', () => { if (form.kind.value === 'race') form.check.value = 'race'; if (form.kind.value === 'rest' || form.kind.value === 'strength') form.check.value = ''; show(); });
@@ -887,13 +907,148 @@ function undoTimeOff(key) {
   syncWatchSoon(); render(); toast('Time off removed; the plan is back as it was.');
 }
 
+// ---------- race-day pacing ----------
+function pacingFor(r) { return r && r.distanceKm && r.goal && parseTime(r.goal) ? racePacing({ km: r.distanceKm, goalSec: parseTime(r.goal), hilly: !!r.hilly, course: r.course || null }) : null; }
+function profileSvg(rows) {
+  const e = rows.map(r => r.ele).filter(x => x != null); if (e.length < 2) return '';
+  const lo = Math.min(...e), hi = Math.max(...e), W = 320, H = 70, n = rows.length;
+  const pts = rows.map((r, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 4 - ((r.ele ?? lo) - lo) / Math.max(1, hi - lo) * (H - 12)).toFixed(1)}`).join(' ');
+  return `<svg class="profile" viewBox="0 0 ${W} ${H}" role="img" aria-label="Course profile, ${lo} to ${hi} m"><polyline points="0,${H} ${pts} ${W},${H}" class="pf"/><polyline points="${pts}" class="pl"/><text x="2" y="10">${hi} m</text><text x="${W - 2}" y="${H - 8}" text-anchor="end">${lo} m</text></svg>`;
+}
+function openPacing(i) {
+  const r = D().plan.races[i], p = pacingFor(r); if (!p) return;
+  const lessons = fuelLessons(D().prog.fuel);
+  const dlg = document.createElement('dialog'); dlg.className = 'sheetdlg wide';
+  const phase = { start: 'Start controlled', settle: 'Settle', push: 'Push' };
+  dlg.innerHTML = `<form method="dialog" class="form"><h3>${esc(r.name)}: pacing</h3>
+    <p class="muted">Goal ${esc(r.goal)} · average ${pace(p.avg)} /km${p.course ? ` · course +${p.course.up} m / −${p.course.down} m` : p.hilly ? ' · hilly' : ''}</p>
+    ${p.course ? profileSvg(p.rows) : `<p class="note">${p.hilly ? 'Paces are averages. ' : ''}Add the course as a GPX file (⋯ on the race) for a target for every kilometre based on its hills.</p>`}
+    <div class="tbl"><table><thead><tr><th>Km</th><th>Pace</th><th>Clock</th><th>${p.course ? 'Hills' : ''}</th></tr></thead><tbody>
+      ${p.rows.map(x => `<tr class="${x.phase}"><td class="mono">${x.km}</td><td class="mono">${pace(x.pace)}</td><td class="mono">${fmtTime(x.time)}</td><td>${p.course ? `${x.up ? `<span class="up">+${x.up}</span>` : ''}${x.down ? ` <span class="down">−${x.down}</span>` : ''}` : phase[x.phase]}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${p.hilly ? '<p class="note">On climbs hold the effort and let the pace drop; take it back on the way down. The clock time is what matters.</p>' : ''}
+    <h3>Fuelling</h3>
+    <p>${esc(p.fuel.before)}</p>
+    ${p.fuel.during.length ? `<ul class="fuelplan">${p.fuel.during.map(x => `<li><b>${x.min} min</b>${x.km ? ` (about km ${x.km})` : ''}: ${esc(x.what)}</li>`).join('')}</ul>` : ''}
+    <p class="note">${esc(p.fuel.drink)}</p>
+    ${lessons.good.length || lessons.bad.length ? `<div class="lessons">${lessons.good.length ? `<p><b>Worked before:</b> ${lessons.good.map(f => esc([f.before, f.during].filter(Boolean).join('; '))).join(' · ')}</p>` : ''}${lessons.bad.length ? `<p><b>Didn’t sit well:</b> ${lessons.bad.map(f => esc([f.before, f.during].filter(Boolean).join('; '))).join(' · ')}</p>` : ''}</div>` : '<p class="note">Log your fuelling on long runs (Today → Log fuelling) and what worked will show here.</p>'}
+    <div class="actions"><button value="close" class="btn primary">Done</button></div></form>`;
+  document.body.appendChild(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal();
+}
+
+// ---------- fuelling log ----------
+function openFuel(id) {
+  const s = sessions().find(x => x.id === id); if (!s) return;
+  const f = (D().prog.fuel || {})[id] || {};
+  const dlg = document.createElement('dialog'); dlg.className = 'sheetdlg';
+  const gut = v => `<label class="chip${f.gut === v ? ' on' : ''}"><input type="radio" name="gut" value="${v}" ${f.gut === v ? 'checked' : ''} hidden>${{ good: 'Good', ok: 'OK', bad: 'Bad' }[v]}</label>`;
+  dlg.innerHTML = `<form method="dialog" class="form"><h3>Fuelling</h3><p class="muted">${esc(sessionText(s, computed().targets))} · ${fmtDay(s.date)}</p>
+    ${field('Before (and when)', `<input name="before" value="${esc(f.before || '')}" placeholder="e.g. oats and banana at 5:30">`)}
+    ${field('During', `<input name="during" value="${esc(f.during || '')}" placeholder="e.g. 2 gels at 40 and 80 min, 500 ml water">`)}
+    <div><p class="mini">How did your stomach feel?</p><div class="chips gutchips">${gut('good')}${gut('ok')}${gut('bad')}</div></div>
+    ${field('Notes', `<textarea name="note" rows="2">${esc(f.note || '')}</textarea>`)}
+    <div class="actions">${f.gut ? '<button value="delete" class="btn danger">Delete</button>' : ''}<button value="cancel" class="btn">Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
+  document.body.appendChild(dlg);
+  dlg.querySelector('form').addEventListener('change', e => { if (e.target.name === 'gut') dlg.querySelectorAll('.gutchips .chip').forEach(c => c.classList.toggle('on', c.querySelector('input').checked)); });
+  dlg.addEventListener('close', () => {
+    const v = dlg.returnValue, d = Object.fromEntries(new FormData(dlg.querySelector('form')).entries()); dlg.remove();
+    const fuel = { ...(D().prog.fuel || {}) };
+    if (v === 'delete') delete fuel[id];
+    else if (v === 'save') fuel[id] = { date: s.date, title: s.title.replace('{p}', '').slice(0, 80), before: d.before.trim(), during: d.during.trim(), gut: d.gut || '', note: d.note.trim() };
+    else return;
+    S.store.save({ prog: { ...D().prog, fuel } }); render(); toast(v === 'delete' ? 'Deleted.' : 'Fuelling saved.');
+  });
+  dlg.showModal();
+}
+
+// ---------- strength log ----------
+function openLifts(id) {
+  const s = sessions().find(x => x.id === id); if (!s) return;
+  const tpl = strengthTemplate(s.title);
+  const saved = (D().prog.lifts || {})[id];
+  const prev = lastLift(D().prog.lifts, tpl.key, s.date);
+  let items = saved ? JSON.parse(JSON.stringify(saved.items)) : tpl.exercises.map(ex => ({ ex, sets: [{ reps: '', kg: '' }] }));
+  const dlg = document.createElement('dialog'); dlg.className = 'sheetdlg wide';
+  const draw = () => {
+    dlg.innerHTML = `<form method="dialog" class="form" novalidate><h3>Log sets</h3><p class="muted">${esc(s.title)} · ${fmtDay(s.date)}</p>
+      ${prev && !saved ? `<button type="button" class="btn small" data-a="same">Same as last time (${fmtDay(prev.date, { day: 'numeric', month: 'short' })})</button>` : ''}
+      ${items.map((it, i) => {
+        const last = prev && prev.items.find(x => x.ex === it.ex);
+        return `<div class="liftex" data-i="${i}"><div class="row-between"><input class="exname" data-k="ex" value="${esc(it.ex)}" placeholder="Exercise"><button type="button" class="icon" data-a="rmex" aria-label="Remove exercise">✕</button></div>
+        ${last ? `<p class="note">Last time: ${esc(setsText(last.sets))}</p>` : ''}
+        <div class="sets">${it.sets.map((st, j) => `<div class="setrow" data-j="${j}"><span class="mono">${j + 1}</span><input type="number" inputmode="numeric" data-k="reps" value="${esc(st.reps)}" placeholder="reps"><span>×</span><input type="number" inputmode="decimal" step="0.5" data-k="kg" value="${esc(st.kg)}" placeholder="kg"><button type="button" class="icon" data-a="rmset" aria-label="Remove set">−</button></div>`).join('')}</div>
+        <button type="button" class="btn link small" data-a="addset">+ Set</button></div>`;
+      }).join('')}
+      <button type="button" class="btn small" data-a="addex">+ Exercise</button>
+      <p class="note">Leave kg blank for bodyweight. Seconds for holds and metres for carries go in reps.</p>
+      <div class="actions">${saved ? '<button value="delete" class="btn danger">Delete</button>' : ''}<button value="cancel" class="btn">Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
+  };
+  const read = () => dlg.querySelectorAll('.liftex').forEach(el => {
+    const it = items[+el.dataset.i]; it.ex = el.querySelector('[data-k=ex]').value.trim();
+    el.querySelectorAll('.setrow').forEach(r => { const st = it.sets[+r.dataset.j]; st.reps = r.querySelector('[data-k=reps]').value; st.kg = r.querySelector('[data-k=kg]').value; });
+  });
+  dlg.addEventListener('click', e => {
+    const a = e.target.closest('[data-a]'); if (!a) return; read();
+    const ex = a.closest('.liftex'), i = ex ? +ex.dataset.i : -1;
+    if (a.dataset.a === 'same') items = JSON.parse(JSON.stringify(prev.items));
+    if (a.dataset.a === 'addex') items.push({ ex: '', sets: [{ reps: '', kg: '' }] });
+    if (a.dataset.a === 'rmex') items.splice(i, 1);
+    if (a.dataset.a === 'addset') { const l = items[i].sets[items[i].sets.length - 1] || { reps: '', kg: '' }; items[i].sets.push({ ...l }); }
+    if (a.dataset.a === 'rmset') { items[i].sets.splice(+a.closest('.setrow').dataset.j, 1); if (!items[i].sets.length) items[i].sets.push({ reps: '', kg: '' }); }
+    draw();
+  });
+  draw();
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => {
+    const v = dlg.returnValue;
+    if (v === 'save') read();
+    dlg.remove();
+    const lifts = { ...(D().prog.lifts || {}) }, ticks = { ...D().prog.ticks };
+    if (v === 'delete') delete lifts[id];
+    else if (v === 'save') {
+      const clean = items.filter(it => it.ex).map(it => ({ ex: it.ex, sets: it.sets.filter(st => +st.reps > 0).map(st => ({ reps: +st.reps, ...(+st.kg > 0 ? { kg: +st.kg } : {}) })) })).filter(it => it.sets.length);
+      if (!clean.length) return toast('Nothing to save: add reps to at least one set.');
+      lifts[id] = { date: s.date, key: tpl.key, items: clean };
+      ticks[id] = true;
+    } else return;
+    S.store.save({ prog: { ...D().prog, lifts, ticks } }); render(); toast(v === 'delete' ? 'Deleted.' : 'Sets saved, and the session is ticked.');
+  });
+  dlg.showModal();
+}
+
+// ---------- weekly summary ----------
+function raceSoonCard() {
+  const today = todayYmd(), races = D().plan.races || [];
+  const i = races.findIndex(r => r.date >= today && r.date <= addDays(today, 7) && pacingFor(r));
+  if (i < 0) return '';
+  const r = races[i], p = pacingFor(r), d = daysBetween(today, r.date);
+  return `<section class="card racecard"><h3>${esc(r.name)} ${d === 0 ? 'is today' : d === 1 ? 'is tomorrow' : `in ${d} days`}</h3>
+    <p class="muted">Goal ${esc(r.goal)} · ${p.segments.length <= 3 ? p.segments.map(g => `${g.km} km at ${pace(g.pace)}`).join(', then ') : `${p.course ? `+${p.course.up} m of climbing; ` : ''}a target for every kilometre`}${p.fuel.during.length ? ` · ${p.fuel.during.length} gel${p.fuel.during.length > 1 ? 's' : ''}` : ''}</p>
+    <button class="btn small primary" data-act="pacing" data-i="${i}">Pacing and fuelling plan</button></section>`;
+}
+function weekCard() {
+  const today = todayYmd(), di = dayIndex(today), hour = new Date().getHours();
+  let ws = null;
+  if (di === 6 && hour >= 16) ws = mondayOf(today); else if (di === 0) ws = addDays(mondayOf(today), -7);
+  if (!ws) return '';
+  try { if (localStorage.getItem('splits.weekSeen') === ws) return ''; } catch (e) {}
+  const c = computed(), w = weekSummary({ ss: c.ss, results: c.results, acts: S.acts, ticks: D().prog.ticks, weekStart: ws });
+  if (!w.planned) return '';
+  const nextKey = c.ss.filter(s => s.date > today && s.date <= addDays(today, 7) && !s.off && s.check && (s.check.pace || ['reps', 'prog', 'race'].includes(s.check.type))).sort((a, b) => a.date < b.date ? -1 : 1);
+  return `<section class="card week-sum"><div class="row-between"><h3>Your week: ${fmtDay(ws, { day: 'numeric', month: 'short' })} – ${fmtDay(w.end, { day: 'numeric', month: 'short' })}</h3><button class="icon" data-act="week-seen" data-week="${ws}" aria-label="Hide">✕</button></div>
+    <div class="bigstats"><div><b>${w.km}</b><span>km run</span></div><div><b>${w.done}/${w.planned}</b><span>sessions</span></div><div><b>${w.keyN ? w.keyHit + '/' + w.keyN : '–'}</b><span>key on target</span></div><div><b>${w.easyN ? w.easyOk + '/' + w.easyN : '–'}</b><span>easy under cap</span></div></div>
+    <p class="muted">${w.longest ? `Longest run ${w.longest} km. ` : ''}${w.off ? `${w.off} session${w.off > 1 ? 's' : ''} off. ` : ''}${w.missed.length ? `Missed: ${esc(w.missed.slice(0, 2).map(m => sessionText(m, c.targets)).join('; '))}${w.missed.length > 2 ? ` and ${w.missed.length - 2} more` : ''}.` : 'Nothing missed.'}</p>
+    ${nextKey.length ? `<p><b>Coming up:</b> ${nextKey.slice(0, 2).map(s => `${fmtDay(s.date, { weekday: 'short' })} ${esc(sessionText(s, c.targets))}`).join(' · ')}</p>` : ''}
+  </section>`;
+}
+
 // ---------- races ----------
 function racesCard() {
   const plan = D().plan, today = todayYmd();
   const rs = (plan.races || []).map((r, i) => ({ ...r, i }));
   const rows = rs.map(r => `<li class="${r.date < today ? 'past' : ''}"><span class="mono">${fmtDay(r.date, { day: 'numeric', month: 'short' })}</span>
     <span><b>${esc(r.name)}</b><small>${[r.distanceKm ? DISTANCES.find(d => d.km === r.distanceKm)?.label || r.distanceKm + ' km' : '', r.goal ? 'goal ' + esc(r.goal) : '', r.priority === 'B' ? 'tune-up' : ''].filter(Boolean).join(' · ')}</small></span>
-    <button class="icon" data-act="edit-race" data-i="${r.i}" aria-label="Edit race">⋯</button></li>`).join('');
+    <span class="raceacts">${r.distanceKm && r.goal && r.date >= today ? `<button class="btn link small" data-act="pacing" data-i="${r.i}">Pacing</button>` : ''}<button class="icon" data-act="edit-race" data-i="${r.i}" aria-label="Edit race">⋯</button></span></li>`).join('');
   return `<section class="card races"><div class="row-between"><h3>Races</h3><button class="btn small" data-act="add-race">+ Add race</button></div>
     ${rows ? `<ul class="racelist">${rows}</ul>` : '<p class="muted">No races yet.</p>'}
     ${rs.some(r => r.date >= today) ? `<button class="btn link small" data-act="rebuild">Re-plan from next week around these races</button>` : ''}
@@ -908,6 +1063,8 @@ function openRace(i) {
     ${field('Race name', `<input name="name" value="${esc(r.name)}" placeholder="e.g. Two Oceans Half">`)}
     <div class="row2">${field('Date', `<input type="date" name="date" value="${esc(r.date)}">`)}${field('Distance', `<select name="km">${DISTANCES.map(d => `<option value="${d.km}" ${+d.km === +(r.distanceKm || 0) ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select>`)}</div>
     <div class="row2">${field('Goal time', `<input name="goal" value="${esc(r.goal || '')}" placeholder="Optional, e.g. 1:25:00" inputmode="numeric">`)}${field('Type', `<select name="priority"><option value="A" ${r.priority !== 'B' ? 'selected' : ''}>Main race</option><option value="B" ${r.priority === 'B' ? 'selected' : ''}>Tune-up</option></select>`)}</div>
+    <label class="check"><input type="checkbox" name="hilly" ${r.hilly || r.course ? 'checked' : ''}> Hilly course</label>
+    ${field('Course file (GPX), for per-kilometre pacing', '<input type="file" name="gpx" accept=".gpx,application/gpx+xml">', r.course ? `Course loaded: ${r.course.km} km, +${r.course.up} m / −${r.course.down} m. Choose a new file to replace it.` : 'From the race website, a Strava or plotaroute.com route, or an earlier run on the course exported from Garmin Connect.')}
     <p class="note">Saving puts the race in your plan on that day, clears other sessions that day, and makes the day before an easy shake-out. To re-plan the weeks around it too, use “Re-plan from next week”.</p>
     <p class="err" hidden></p>
     <div class="actions">${!isNew ? '<button value="delete" class="btn danger" formnovalidate>Delete</button>' : ''}<button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
@@ -918,8 +1075,9 @@ function openRace(i) {
     const msg = !form.name.value.trim() ? 'Give the race a name.' : !/^\d{4}-\d{2}-\d{2}$/.test(form.date.value) ? 'Choose the race date.' : form.date.value < plan.start ? 'The date is before your plan starts.' : form.goal.value.trim() && !parseTime(form.goal.value) ? 'Write the goal time like 39:00 or 1:25:00.' : '';
     if (msg) { e.preventDefault(); const el = form.querySelector('.err'); el.textContent = msg; el.hidden = false; }
   });
-  dlg.addEventListener('close', () => {
+  dlg.addEventListener('close', async () => {
     const v = dlg.returnValue, f = Object.fromEntries(new FormData(form).entries());
+    const gpxFile = form.gpx && form.gpx.files[0];
     dlg.remove();
     const linked = p => r.sid || (allSessions(p).find(s => s.kind === 'race' && s.date === r.date) || {}).id;
     if (v === 'delete') {
@@ -931,6 +1089,17 @@ function openRace(i) {
     }
     if (v !== 'save') return;
     const km = +f.km || 0, goal = f.goal.trim(), name = f.name.trim(), date = f.date;
+    // a course file gives the climb and descent of every kilometre
+    let course = isNew ? null : r.course || null;
+    if (gpxFile) {
+      toast('Reading the course…');
+      try {
+        const pts = parseGPX(await gpxFile.text());
+        if (pts.length < 10) throw new Error('No route found in that file.');
+        if (pts.some(p => p.ele == null)) toast('Looking up the heights along the course…');
+        course = courseProfile(await fillElevation(pts), km || null);
+      } catch (e) { toast('Couldn’t read the course: ' + e.message + ' The race is saved without it.'); course = isNew ? null : r.course || null; }
+    }
     const now = sessions();
     const cleared = [], eased = [];
     let sid;
@@ -949,12 +1118,12 @@ function openRace(i) {
       }
       const rp = km && goal ? parseTime(goal) / km : null;
       weekFor(p, date).sessions.push({ id: sid, date, kind: 'race', title: `${name}${goal ? `: goal ${goal}${rp ? ` (${pace(rp)} /km)` : ''}` : ''}`, check: km ? { type: 'race', dist: Math.round(km * 1000) } : undefined, details: '' });
-      const entry = { name, date, distanceKm: km || null, goal, sid, ...(f.priority === 'B' ? { priority: 'B' } : {}) };
+      const entry = { name, date, distanceKm: km || null, goal, sid, ...(f.priority === 'B' ? { priority: 'B' } : {}), ...(f.hilly || course ? { hilly: true } : {}), ...(course ? { course } : {}) };
       if (isNew) p.races.push(entry); else p.races[i] = entry;
     });
     forgetProgress([...cleared, ...eased, sid]);
     render();
-    toast(`${name} is in your plan${cleared.length ? `; ${cleared.length} session${cleared.length > 1 ? 's' : ''} that day removed` : ''}${eased.length ? '; the day before is now an easy shake-out' : ''}.`);
+    toast(`${name} is in your plan${course && gpxFile ? ` with its course (+${course.up} m climbing)` : ''}${cleared.length ? `; ${cleared.length} session${cleared.length > 1 ? 's' : ''} that day removed` : ''}${eased.length ? '; the day before is now an easy shake-out' : ''}.`);
   });
   dlg.showModal();
 }
@@ -983,13 +1152,19 @@ function rebuildPlan() {
 }
 
 // ---------- actions ----------
+// The race as a paced watch workout, when the race has a distance and goal time
+function raceDescFor(s) {
+  if (s.kind !== 'race') return null;
+  const r = (D().plan.races || []).find(x => x.sid === s.id || x.date === s.date);
+  const p = pacingFor(r); return p ? raceWorkout(p) : null;
+}
 // After any change to the plan, quietly re-send the next 14 days so the watch matches (only when intervals.icu is connected)
 const syncWatchSoon = debounce(() => { if (S.ic) sendToWatch(true); }, 2500);
 async function sendToWatch(quiet = false) {
   const { ss, results, targets } = computed();
   const today = todayYmd(), end = addDays(today, 13);
   const p = D().profile || {};
-  const list = ss.filter(s => !s.off && s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap() })).filter(Boolean);
+  const list = ss.filter(s => !s.off && s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap(), raceDesc: raceDescFor(s) })).filter(Boolean);
   if (!quiet) toast(`Sending ${list.length} sessions…`);
   try {
     if (list.length) await S.ic.upsertWorkouts(list);
@@ -1025,6 +1200,10 @@ document.addEventListener('click', async e => {
     case 'add-session': openEditor(null, b.dataset.date); break;
     case 'add-race': openRace(null); break;
     case 'timeoff': openTimeOff(); break;
+    case 'pacing': openPacing(+b.dataset.i); break;
+    case 'fuel': openFuel(id); break;
+    case 'lifts': openLifts(id); break;
+    case 'week-seen': try { localStorage.setItem('splits.weekSeen', b.dataset.week); } catch (e) {} render(); break;
     case 'undo-timeoff': if (confirm('Remove this time off and put those sessions back?')) undoTimeOff(b.dataset.key); break;
     case 'edit-race': openRace(+b.dataset.i); break;
     case 'rebuild': rebuildPlan(); break;

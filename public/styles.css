@@ -225,3 +225,33 @@ textarea{font:500 1rem var(--sans);padding:10px 12px;border:1px solid var(--rule
 .modes label.check{border:1.5px solid var(--rule);border-radius:12px;padding:12px 14px;background:var(--bib);cursor:pointer}
 .modes label.check:has(input:checked){border-color:var(--track);background:var(--track-soft)}
 .modes input[type=radio]{accent-color:var(--track);width:18px;height:18px;min-height:0;margin-top:2px;flex:none}
+/* 1.3: pacing, fuelling, strength, week summary */
+.racelist li{grid-template-columns:62px minmax(0,1fr) auto}
+.raceacts{display:flex;align-items:center;gap:4px}
+dialog.wide{max-width:560px}
+.profile{width:100%;height:auto;margin:6px 0 10px;display:block}
+.profile .pf{fill:color-mix(in srgb,var(--track) 18%,transparent);stroke:none}
+.profile .pl{fill:none;stroke:var(--track);stroke-width:1.6}
+.profile text{font-size:9px;fill:var(--muted)}
+.tbl{max-height:46vh;overflow:auto;margin:6px 0}
+.tbl table{width:100%;border-collapse:collapse;font-size:.88rem}
+.tbl th,.tbl td{text-align:left;padding:4px 6px;border-bottom:1px dotted var(--rule)}
+.tbl th{position:sticky;top:0;background:var(--bib);font-weight:600}
+.tbl tr.start td:first-child{box-shadow:inset 3px 0 0 var(--muted)}
+.tbl tr.push td:first-child{box-shadow:inset 3px 0 0 var(--track)}
+.up{color:var(--warn)}.down{color:var(--ok)}
+.fuelplan{margin:4px 0 8px;padding-left:18px}
+.lessons{background:color-mix(in srgb,var(--track) 8%,transparent);border-radius:10px;padding:8px 10px;margin:6px 0}
+.lessons p{margin:2px 0}
+.gutchips{display:flex;gap:6px}
+.chip{border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer}
+.chip.on{background:var(--track);color:#fff;border-color:var(--track)}
+.gut.good{color:var(--ok)}.gut.bad{color:var(--warn)}
+.liftex{border-top:1px dotted var(--rule);padding:8px 0}
+.liftex .exname{flex:1;font-weight:600}
+.setrow{display:grid;grid-template-columns:20px 1fr 14px 1fr 28px;gap:6px;align-items:center;margin:4px 0}
+.setrow input{width:100%;min-width:0}
+.bigstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.bigstats div{text-align:center}
+.bigstats b{display:block;font-size:1.25rem}
+.bigstats span{font-size:.75rem;color:var(--muted)}

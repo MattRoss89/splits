@@ -163,7 +163,7 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
   if (!list.length) errors.push('No usable sessions found.');
   if (inferred) warnings.push(`${inferred} run${inferred > 1 ? 's' : ''} had no check, so Splits worked ${inferred > 1 ? 'them' : 'it'} out from the description. Check them with ⋯ in the plan.`);
   unchecked.forEach(u => warnings.push(`${u}: no check could be worked out, so it only ticks when done. Add one with ⋯.`));
-  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}), ...(typeof r.sid === 'string' ? { sid: r.sid } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  const races = (raw.races || []).map(r => ({ name: String(r.name || 'Race'), date: String(r.date || '').slice(0, 10), distanceKm: +r.distanceKm || +r.distance || null, goal: r.goal ? String(r.goal) : '', ...(r.priority === 'B' ? { priority: 'B' } : {}), ...(typeof r.sid === 'string' ? { sid: r.sid } : {}), ...(r.hilly ? { hilly: true } : {}), ...(r.course && Array.isArray(r.course.perKm) ? { course: r.course } : {}) })).filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
   // race sessions with no races list still count down
   if (!races.length) list.forEach(w => w.sessions.filter(s => s.kind === 'race').forEach(s => races.push({ name: s.title, date: s.date, distanceKm: s.check && s.check.dist ? s.check.dist / 1000 : null, goal: '' })));
   const plan = {

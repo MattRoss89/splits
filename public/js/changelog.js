@@ -1,5 +1,12 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.3', date: '2026-12-16', items: [
+    'Race-day pacing: a target for every kilometre, a clock time to check against, and a gel plan. Tap Pacing on a race, or the card on Today in race week.',
+    'Add a race’s course as a GPX file and the pacing follows its hills: slower up, quicker down, same finish time. The race goes to your watch as a paced workout.',
+    'Fuelling log on long runs and races: what you ate, what you took during, and how your stomach coped. What worked shows on your race plan.',
+    'Strength log: sets, reps and kg for each exercise, with “same as last time” and progress in Progress. Logging ticks the session.',
+    'Your week: a summary on Sunday evening and Monday, and a week-by-week table in Progress.',
+  ] },
   { version: '1.2', date: '2026-12-16', items: [
     'Time off: mark a day, a week or any days as sick, injured or away. Keep the plan as it is, ease back in, or catch up on missed key sessions.',
     'Days off come off your watch automatically, and time off can be undone.',

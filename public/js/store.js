@@ -12,7 +12,7 @@ export function createStore(uid, { local = false, onRemoteChange } = {}) {
   let doc = local ? null : userDoc(uid);
   let unlisten = null;
 
-  const clean = d => { const p = d.prog || {}; return { profile: d.profile || null, plan: d.plan || null, prog: { moves: { ...(p.moves || {}) }, ticks: { ...(p.ticks || {}) }, swaps: { ...(p.swaps || {}) }, checkins: { ...(p.checkins || {}) }, eases: { ...(p.eases || {}) }, timeoff: [...(p.timeoff || [])] } }; };
+  const clean = d => { const p = d.prog || {}; return { profile: d.profile || null, plan: d.plan || null, prog: { moves: { ...(p.moves || {}) }, ticks: { ...(p.ticks || {}) }, swaps: { ...(p.swaps || {}) }, checkins: { ...(p.checkins || {}) }, eases: { ...(p.eases || {}) }, timeoff: [...(p.timeoff || [])], fuel: { ...(p.fuel || {}) }, lifts: { ...(p.lifts || {}) } } }; };
   const cacheKey = 'splits.cache.' + uid;
 
   const writeRemote = debounce(() => {
