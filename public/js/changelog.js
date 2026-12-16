@@ -1,5 +1,8 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.5', date: '2026-12-16', items: [
+    'Race course from one of your runs: on a race, tap “Use one of my runs” and pick a run you did on the course. Splits takes its route and hills from intervals.icu, no file needed.',
+  ] },
   { version: '1.4', date: '2026-12-16', items: [
     'Light mode: Settings → Appearance lets you pick Light, Dark, or Match phone.',
     'Fixed the days in the Time off calendar, where “Today” didn’t fit.',

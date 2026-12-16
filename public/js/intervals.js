@@ -68,6 +68,23 @@ export function client(keys) {
       return L;
     },
 
+    // The GPS route and heights of one activity, for race-course pacing
+    async track(id) {
+      const r = await call(`/activity/${encodeURIComponent(id)}/streams.json?types=latlng,altitude`) || [];
+      const list = Array.isArray(r) ? r : Object.entries(r).map(([type, data]) => ({ type, data }));
+      const ll = list.find(x => x.type === 'latlng'), alt = list.find(x => x.type === 'altitude' || x.type === 'fixed_altitude');
+      if (!ll || !ll.data || !ll.data.length) return [];
+      const pair = Array.isArray(ll.data[0]);
+      const pts = [];
+      for (let i = 0; i < ll.data.length; i++) {
+        const lat = pair ? ll.data[i][0] : ll.data[i], lon = pair ? ll.data[i][1] : (ll.data2 || [])[i];
+        if (lat == null || lon == null || (lat === 0 && lon === 0)) continue;
+        const e = alt && alt.data ? alt.data[i] : null;
+        pts.push({ lat: +lat, lon: +lon, ele: e == null ? null : +e });
+      }
+      return pts;
+    },
+
     async wellness(oldest, newest) {
       const list = await call(`/athlete/${ath}/wellness?oldest=${oldest}&newest=${newest}`) || [];
       return list.map(w => ({

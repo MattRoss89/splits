@@ -1079,12 +1079,45 @@ function openRace(i) {
     <div class="row2">${field('Date', `<input type="date" name="date" value="${esc(r.date)}">`)}${field('Distance', `<select name="km">${DISTANCES.map(d => `<option value="${d.km}" ${+d.km === +(r.distanceKm || 0) ? 'selected' : ''}>${esc(d.label)}</option>`).join('')}</select>`)}</div>
     <div class="row2">${field('Goal time', `<input name="goal" value="${esc(r.goal || '')}" placeholder="Optional, e.g. 1:25:00" inputmode="numeric">`)}${field('Type', `<select name="priority"><option value="A" ${r.priority !== 'B' ? 'selected' : ''}>Main race</option><option value="B" ${r.priority === 'B' ? 'selected' : ''}>Tune-up</option></select>`)}</div>
     <label class="check"><input type="checkbox" name="hilly" ${r.hilly || r.course ? 'checked' : ''}> Hilly course</label>
-    ${field('Course file (GPX), for per-kilometre pacing', '<input type="file" name="gpx" accept=".gpx,application/gpx+xml">', r.course ? `Course loaded: ${r.course.km} km, +${r.course.up} m / −${r.course.down} m. Choose a new file to replace it.` : 'From the race website, a Strava or plotaroute.com route, or an earlier run on the course exported from Garmin Connect.')}
+    <fieldset class="racerow"><legend>Course, for per-kilometre pacing</legend>
+      <p class="note coursenote">${r.course ? `Course loaded: ${r.course.km} km, +${r.course.up} m / −${r.course.down} m. Add another to replace it.` : 'Optional. Pick a run you’ve done on the course, or add a GPX file of the route.'}</p>
+      ${S.ic ? '<button type="button" class="btn small" data-a="pickrun">Use one of my runs</button><div class="runpick" hidden></div>' : '<p class="note">Connect intervals.icu to use one of your runs on the course.</p>'}
+      ${field('Or a GPX file', '<input type="file" name="gpx" accept=".gpx,application/gpx+xml">', 'From the race website, a Strava or plotaroute.com route, or the Garmin Connect website.')}
+    </fieldset>
     <p class="note">Saving puts the race in your plan on that day, clears other sessions that day, and makes the day before an easy shake-out. To re-plan the weeks around it too, use “Re-plan from next week”.</p>
     <p class="err" hidden></p>
     <div class="actions">${!isNew ? '<button value="delete" class="btn danger" formnovalidate>Delete</button>' : ''}<button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
+  // a run on the course, from intervals.icu
+  let picked = null;
+  const note = t => { form.querySelector('.coursenote').textContent = t; };
+  form.addEventListener('click', async e => {
+    const btn = e.target.closest('[data-a=pickrun]'), row = e.target.closest('[data-run]');
+    const box = form.querySelector('.runpick');
+    if (btn) {
+      box.hidden = false; box.innerHTML = '<p class="muted">Looking through your runs…</p>';
+      try {
+        const km = +form.km.value || 0, words = form.name.value.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
+        const acts = (await S.ic.activities(addDays(todayYmd(), -730), todayYmd())).filter(a => /Run/i.test(a.type) && a.distanceKm >= (km ? km * 0.6 : 5) && (!km || a.distanceKm <= km * 1.4));
+        const score = a => words.filter(w => a.name.toLowerCase().includes(w)).length;
+        acts.sort((a, b) => score(b) - score(a) || (a.date < b.date ? 1 : -1));
+        box.innerHTML = acts.length ? `<p class="mini">Runs${km ? ` of ${Math.round(km * 0.6)}–${Math.round(km * 1.4)} km` : ''} from the last two years. Tap the one on the course.</p><ul class="runlist">${acts.slice(0, 30).map(a => `<li><button type="button" class="runrow" data-run="${esc(a.id)}"><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short', year: '2-digit' })}</span><span>${esc(a.name || 'Run')}</span><span class="mono">${a.distanceKm} km</span></button></li>`).join('')}</ul>` : '<p class="muted">No runs of about this distance in the last two years.</p>';
+      } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+    }
+    if (row) {
+      box.querySelectorAll('.runrow').forEach(b => b.classList.toggle('on', b === row));
+      note('Reading the route…');
+      try {
+        const pts = await S.ic.track(row.dataset.run);
+        if (pts.length < 10) throw new Error('That run has no GPS route.');
+        if (pts.some(p => p.ele == null)) note('Looking up the heights along the route…');
+        picked = courseProfile(await fillElevation(pts), +form.km.value || null);
+        form.hilly.checked = true;
+        note(`Course from ${row.querySelector('span:nth-child(2)').textContent}: ${picked.fileKm} km run, +${picked.up} m / −${picked.down} m${picked.fileKm && Math.abs(picked.fileKm - picked.km) > 0.5 ? `, stretched to ${picked.km} km` : ''}. Save to use it.`);
+      } catch (err) { picked = null; note('Couldn’t use that run: ' + err.message); }
+    }
+  });
   form.addEventListener('submit', e => {
     if (!e.submitter || e.submitter.value !== 'save') return;
     const msg = !form.name.value.trim() ? 'Give the race a name.' : !/^\d{4}-\d{2}-\d{2}$/.test(form.date.value) ? 'Choose the race date.' : form.date.value < plan.start ? 'The date is before your plan starts.' : form.goal.value.trim() && !parseTime(form.goal.value) ? 'Write the goal time like 39:00 or 1:25:00.' : '';
@@ -1105,7 +1138,7 @@ function openRace(i) {
     if (v !== 'save') return;
     const km = +f.km || 0, goal = f.goal.trim(), name = f.name.trim(), date = f.date;
     // a course file gives the climb and descent of every kilometre
-    let course = isNew ? null : r.course || null;
+    let course = picked || (isNew ? null : r.course || null);
     if (gpxFile) {
       toast('Reading the course…');
       try {
@@ -1138,7 +1171,7 @@ function openRace(i) {
     });
     forgetProgress([...cleared, ...eased, sid]);
     render();
-    toast(`${name} is in your plan${course && gpxFile ? ` with its course (+${course.up} m climbing)` : ''}${cleared.length ? `; ${cleared.length} session${cleared.length > 1 ? 's' : ''} that day removed` : ''}${eased.length ? '; the day before is now an easy shake-out' : ''}.`);
+    toast(`${name} is in your plan${course && (gpxFile || picked) ? ` with its course (+${course.up} m climbing)` : ''}${cleared.length ? `; ${cleared.length} session${cleared.length > 1 ? 's' : ''} that day removed` : ''}${eased.length ? '; the day before is now an easy shake-out' : ''}.`);
   });
   dlg.showModal();
 }
