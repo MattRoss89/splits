@@ -10,9 +10,13 @@
   --tabs:64px;
   color-scheme:light;
 }
-@media (prefers-color-scheme: dark){:root{
+/* Appearance: follows the phone unless Settings picks light or dark (data-theme on <html>). */
+@media (prefers-color-scheme: dark){:root:not([data-theme=light]){
   --paper:#121417; --bib:#1C2025; --ink:#ECEDE9; --muted:#9BA1A8; --rule:#2D3238;
   --track:#B8A6FF; --track-soft:#28223F; --lane:#72E3C0; --ok:#72E3C0; --warn:#F0B048; --bad:#FF8A7A; color-scheme:dark}}
+:root[data-theme=dark]{
+  --paper:#121417; --bib:#1C2025; --ink:#ECEDE9; --muted:#9BA1A8; --rule:#2D3238;
+  --track:#B8A6FF; --track-soft:#28223F; --lane:#72E3C0; --ok:#72E3C0; --warn:#F0B048; --bad:#FF8A7A; color-scheme:dark}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 var(--sans);-webkit-tap-highlight-color:transparent}
@@ -253,3 +257,5 @@ dialog.wide{max-width:560px}
 .bigstats div{text-align:center}
 .bigstats b{display:block;font-size:1.25rem}
 .bigstats span{font-size:.75rem;color:var(--muted)}
+
+.seg{display:flex;gap:6px;flex-wrap:wrap}

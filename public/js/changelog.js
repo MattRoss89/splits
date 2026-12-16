@@ -1,5 +1,9 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.4', date: '2026-12-16', items: [
+    'Light mode: Settings → Appearance lets you pick Light, Dark, or Match phone.',
+    'Fixed the days in the Time off calendar, where “Today” didn’t fit.',
+  ] },
   { version: '1.3', date: '2026-12-16', items: [
     'Race-day pacing: a target for every kilometre, a clock time to check against, and a gel plan. Tap Pacing on a race, or the card on Today in race week.',
     'Add a race’s course as a GPX file and the pacing follows its hills: slower up, quicker down, same finish time. The race goes to your watch as a paced workout.',

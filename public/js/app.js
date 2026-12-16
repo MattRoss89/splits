@@ -636,6 +636,18 @@ function viewProgress() {
 }
 
 // ---------- Settings ----------
+// ---------- appearance ----------
+function theme() { try { const t = localStorage.getItem('splits.theme'); return t === 'light' || t === 'dark' ? t : 'auto'; } catch (e) { return 'auto'; } }
+function applyTheme() {
+  const t = theme(), root = document.documentElement;
+  if (t === 'auto') delete root.dataset.theme; else root.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? '#121417' : '#F2F3EF';
+}
+function setTheme(t) { try { if (t === 'auto') localStorage.removeItem('splits.theme'); else localStorage.setItem('splits.theme', t); } catch (e) {} applyTheme(); }
+applyTheme();
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme); } catch (e) {}
+
 function viewSettings() {
   const p = D().profile || {}, plan = D().plan, k = S.keys;
   const computedCap = easyCapFrom(p.restHR, p.maxHR || maxFromAge(p.age, p.sex));
@@ -654,6 +666,9 @@ function viewSettings() {
   <section class="card"><h3>Plan</h3>
     <p class="muted">${esc(plan.name)} · ${plan.weeks.length} weeks from ${fmtDay(plan.start, { day: 'numeric', month: 'short', year: 'numeric' })}</p>
     <div class="actions left"><button class="btn" data-act="rename">Rename</button><button class="btn" data-act="export">Download as JSON</button><button class="btn" data-act="replace">New or uploaded plan</button><button class="btn" data-act="profile">Edit running profile</button></div>
+  </section>
+  <section class="card"><h3>Appearance</h3>
+    <div class="seg">${[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button type="button" class="chip${theme() === v ? ' on' : ''}" data-act="theme" data-theme="${v}">${l}</button>`).join('')}</div>
   </section>
   ${installCard(false)}
   <section class="card whatsnew"><h3>What’s new</h3>
@@ -1207,6 +1222,7 @@ document.addEventListener('click', async e => {
     case 'undo-timeoff': if (confirm('Remove this time off and put those sessions back?')) undoTimeOff(b.dataset.key); break;
     case 'edit-race': openRace(+b.dataset.i); break;
     case 'rebuild': rebuildPlan(); break;
+    case 'theme': setTheme(b.dataset.theme); render(); break;
     case 'rename': { const n = prompt('Plan name', D().plan.name); if (n && n.trim()) { savePlan(p => { p.name = n.trim().slice(0, 80); }); render(); } break; }
     case 'tick': { const t = { ...D().prog.ticks }; t[id] = !t[id]; if (!t[id]) delete t[id]; S.store.save({ prog: { ...D().prog, ticks: t } }); render(); break; }
     case 'send': sendToWatch(); break;
