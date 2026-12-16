@@ -5,14 +5,14 @@ import { userDoc } from './firebase.js';
 import { debounce } from './util.js';
 
 const LOCAL = 'splits.local.data';
-const empty = () => ({ profile: null, plan: null, prog: { moves: {}, ticks: {}, swaps: {}, checkins: {}, eases: {} } });
+const empty = () => ({ profile: null, plan: null, prog: { moves: {}, ticks: {}, swaps: {}, checkins: {}, eases: {}, timeoff: [] } });
 
 export function createStore(uid, { local = false, onRemoteChange } = {}) {
   let data = empty();
   let doc = local ? null : userDoc(uid);
   let unlisten = null;
 
-  const clean = d => { const p = d.prog || {}; return { profile: d.profile || null, plan: d.plan || null, prog: { moves: { ...(p.moves || {}) }, ticks: { ...(p.ticks || {}) }, swaps: { ...(p.swaps || {}) }, checkins: { ...(p.checkins || {}) }, eases: { ...(p.eases || {}) } } }; };
+  const clean = d => { const p = d.prog || {}; return { profile: d.profile || null, plan: d.plan || null, prog: { moves: { ...(p.moves || {}) }, ticks: { ...(p.ticks || {}) }, swaps: { ...(p.swaps || {}) }, checkins: { ...(p.checkins || {}) }, eases: { ...(p.eases || {}) }, timeoff: [...(p.timeoff || [])] } }; };
   const cacheKey = 'splits.cache.' + uid;
 
   const writeRemote = debounce(() => {

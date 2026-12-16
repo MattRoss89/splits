@@ -2,7 +2,7 @@
 // intervals.icu, Firebase and Google calls are never cached here.
 // __BUILD__ is stamped on every deploy, so each release gets a fresh cache and the app notices the update
 const CACHE = 'splits-__BUILD__';
-const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/version.js', 'js/util.js', 'js/plan.js', 'js/checks.js',
+const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/version.js', 'js/changelog.js', 'js/util.js', 'js/plan.js', 'js/checks.js',
   'js/intervals.js', 'js/firebase.js', 'js/store.js', 'js/cycle.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon.svg', 'icons/icon.svg'];
 
 self.addEventListener('install', e => {

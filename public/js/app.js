@@ -7,6 +7,7 @@ import { createStore } from './store.js';
 import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, PHASE_LABEL } from './cycle.js';
 
 import { VERSION, BUILD } from './version.js';
+import { CHANGES } from './changelog.js';
 const $ = s => document.querySelector(s);
 const root = $('#app');
 
@@ -106,8 +107,16 @@ const readinessFor = date => readiness(S.wellness, date, { checkin: checkinFor(d
 const isHard = s => s && s.check && (s.check.pace || s.check.type === 'tt');
 function sessions() {
   const { plan, prog } = D();
+  const off = offMap(), skipped = new Set((prog.timeoff || []).flatMap(t => t.skips || []));
   return allSessions(plan).map(s => {
     const x = { ...s, date0: s.date, date: prog.moves[s.id] || s.date };
+    // time off: sessions on those days are skipped; an easy run replaced by a catch-up session is skipped too
+    if (s.kind !== 'rest' && s.kind !== 'race') { if (off[x.date]) x.off = off[x.date]; else if (skipped.has(s.id)) x.off = 'replaced'; }
+    // a long run eased after time off is shortened by about 30%
+    if ((prog.eases || {})[s.id] && s.check && s.check.type === 'long') {
+      const km = +((s.title.match(/(\d+(?:\.\d+)?)\s*km/) || [])[1] || 0);
+      if (km) Object.assign(x, { title: `Long run ${Math.round(km * 0.7)} km easy (shortened from ${km} km)`, eased: true });
+    }
     // swapped to an easy run on a low-readiness day
     // eased on a low-readiness day: about a third less work, 5 s/km slower (the pace is adjusted in runChecks)
     if ((prog.eases || {})[s.id] && !prog.swaps[s.id] && s.check && (s.check.type === 'reps' || s.check.type === 'tempo' || s.check.type === 'prog')) {
@@ -130,6 +139,9 @@ function sessions() {
     return x;
   });
 }
+// days off: { 'YYYY-MM-DD': 'sick' | 'injured' | 'away' }
+function offMap() { const m = {}; for (const t of (D().prog.timeoff || [])) for (const d of t.days) m[d] = t.reason; return m; }
+const OFF_LABEL = { sick: 'sick', injured: 'injured', away: 'away', replaced: 'replaced by a catch-up session' };
 function computed() {
   const ss = sessions();
   const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor });
@@ -433,7 +445,8 @@ function viewToday() {
   const { ss, results, targets } = computed();
   const today = todayYmd(), plan = D().plan;
   const tdy = ss.filter(s => s.date === today);
-  const main = tdy.find(s => s.kind !== 'rest' && s.check) || tdy.find(s => s.kind !== 'rest') || tdy[0];
+  const offToday = offMap()[today];
+  const main = offToday ? null : (tdy.find(s => s.kind !== 'rest' && !s.off && s.check) || tdy.find(s => s.kind !== 'rest' && !s.off) || tdy.find(s => !s.off));
   const wk = weekOf(today);
   const rd = readinessFor(today);
   const ph = phase(today);
@@ -471,7 +484,8 @@ function viewToday() {
   }
   const nextKey = ss.filter(s => s.date > today && s.check && (s.check.pace || s.check.type === 'race')).sort((a, b) => a.date < b.date ? -1 : 1)[0];
   if (nextKey) notes.push(`Next key session: ${fmtDay(nextKey.date, { weekday: 'long', day: 'numeric', month: 'short' })}, ${plain(nextKey)}.`);
-  const missed = ss.filter(s => s.check && s.check.pace && s.date < today && s.date >= addDays(today, -3) && results[s.id].status === 'none' && !D().prog.ticks[s.id]);
+  if (offToday === 'sick') notes.unshift('Coming back after being sick: if it was only above the neck (a runny nose, a sore throat), easy running is usually fine once you feel better. With a fever, a chest infection or aching muscles, rest until you’ve been clear of them for a day or two, then start easy.');
+  const missed = ss.filter(s => !s.off && s.check && s.check.pace && s.date < today && s.date >= addDays(today, -3) && results[s.id].status === 'none' && !D().prog.ticks[s.id]);
   if (missed.length && S.ic && S.sync.at) notes.push(`Missed ${fmtDay(missed[0].date, { weekday: 'long' })}: ${plain(missed[0])}. If today is easy and you feel good, move it here. Never put two hard days back to back.`);
   if (!notes.length) notes.push(S.ic ? 'Sync your watch to see today’s readiness.' : 'Connect intervals.icu to have every run checked automatically.');
 
@@ -511,7 +525,8 @@ function viewToday() {
       <div class="actions left"><button type="button" class="btn small" data-act="period-start">My period started today</button>${npi != null && npi <= 7 ? `<span class="note">Next period expected in about ${npi} day${npi === 1 ? '' : 's'}.</span>` : ''}</div>` : ''}
   </section>`;
   const head = today < plan.start ? `Week 1 starts ${fmtDay(plan.start, { weekday: 'long', day: 'numeric', month: 'short' })}` : wk > plan.weeks.length ? 'Plan finished' : `<b>Week ${wk}</b><span>${fmtDay(today, { weekday: 'long', day: 'numeric', month: 'long' })}</span>`;
-  const headline = !main || main.kind === 'rest' ? 'Rest day. <em>Walk, stretch, sleep.</em>' : `${kindWord(main)}. <em>${esc(plain(main))}</em>`;
+  const headline = offToday ? `Day off${offToday === 'sick' ? ', sick' : offToday === 'injured' ? ', injured' : ''}. <em>${offToday === 'sick' ? 'Rest and get well.' : offToday === 'injured' ? 'Let it settle; see a physio if it isn’t improving.' : 'Enjoy the break.'}</em>`
+    : !main || main.kind === 'rest' ? 'Rest day. <em>Walk, stretch, sleep.</em>' : `${kindWord(main)}. <em>${esc(plain(main))}</em>`;
 
   return `${raceChip}
   <section class="entry">
@@ -520,6 +535,7 @@ function viewToday() {
     ${tp && tp.why ? `<p class="note">${esc(tp.why)}</p>` : ''}
     ${main && main.details ? `<p class="details">${esc(main.details)}</p>` : ''}
     ${sheet}
+    <p class="also"><button class="btn link small" data-act="timeoff">${offToday ? 'Change time off' : 'Sick or taking time off?'}</button></p>
     ${main && main.kind !== 'rest' ? `<div class="actions left"><button class="btn small" data-act="edit" data-id="${main.id}">Move or change</button>${!(r0 && r0.status !== 'none') ? `<button class="btn small" data-act="tick" data-id="${main.id}">${D().prog.ticks[main.id] ? 'Undo done' : 'Mark as done'}</button>` : ''}</div>` : ''}
     ${others.length ? `<p class="also">Also today: ${others.map(s => `<b>${esc(plain(s))}</b>`).join(', ')}.</p>` : ''}
     ${swappedToday ? `<div class="actions left"><button class="btn small" data-act="unswap" data-id="${swappedToday.id}">Undo swap: back to the planned session</button></div>` : ''}
@@ -546,21 +562,22 @@ function viewPlan() {
     list.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
     const items = list.map(s => {
       const r = results[s.id] || { status: 'none' }, auto = r.status !== 'none', moved = s.date !== s.date0;
-      const box = s.kind === 'rest' ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
-      return `<li class="${s.kind}${s.date === today ? ' today' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
-        <span class="t">${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date, s.check.type)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
+      const box = s.kind === 'rest' || (s.off && !auto) ? '<span class="nobox"></span>' : auto ? `<input type="checkbox" checked disabled title="Logged from your watch">` : `<input type="checkbox" data-act="tick" data-id="${s.id}" ${D().prog.ticks[s.id] ? 'checked' : ''} aria-label="Done">`;
+      return `<li class="${s.kind}${s.date === today ? ' today' : ''}${s.off && !auto ? ' off' : ''}">${box}<span class="d"${moved ? ` title="Moved from ${fmtDay(s.date0)}"` : ''}>${DAYS[dayIndex(s.date)]}${moved ? ' ⇄' : ''}</span>
+        <span class="t">${s.off && !auto ? `<span class="offtag">Off · ${OFF_LABEL[s.off] || s.off}</span>` : ''}${esc(sessionText(s, targets))}${s.check && (s.check.type === 'easy' || s.check.type === 'long') ? ` <span class="cap">under ${capFor(s.date, s.check.type)} bpm</span>` : ''}${auto ? `<span class="res ${r.status}">${statusWord[r.status] || ''} ${esc(r.line)}</span>` : ''}</span>
         <button class="icon" data-act="edit" data-id="${s.id}" aria-label="Edit or move">⋯</button></li>`;
     }).join('');
-    const work = list.filter(s => s.kind !== 'rest');
+    const work = list.filter(s => s.kind !== 'rest' && !(s.off && results[s.id].status === 'none'));
     const done = work.filter(s => (results[s.id] && results[s.id].status !== 'none') || D().prog.ticks[s.id]).length;
     const key = work.filter(s => s.check && s.check.pace && results[s.id] && results[s.id].status !== 'none');
     const start = addDays(plan.start, (n - 1) * 7);
     return `<details class="week${n === cw ? ' now' : ''}" data-n="${n}" ${S.openWeeks.has(n) ? 'open' : ''}><summary><span class="wn">${String(n).padStart(2, '0')}</span><span class="wt"><b>${esc(w.phase || 'Week ' + n)}${n === cw ? ' · this week' : ''}</b><span>${fmtDay(start, { day: 'numeric', month: 'short' })} – ${fmtDay(addDays(start, 6), { day: 'numeric', month: 'short' })}</span></span><span class="ws">${done}/${work.length}</span></summary>
       <div class="body">${key.length ? `<p class="wsum">${key.filter(s => results[s.id].status === 'hit').length} of ${key.length} key sessions on target</p>` : ''}${w.focus ? `<p class="focus">${esc(w.focus)}</p>` : ''}<ul class="sess">${items}</ul><button class="btn link small addsess" data-act="add-session" data-date="${start < today && today <= addDays(start, 6) ? today : start}">+ Add a session to this week</button></div></details>`;
   }).join('');
-  const all = ss.filter(s => s.kind !== 'rest'), doneAll = all.filter(s => (results[s.id] && results[s.id].status !== 'none') || D().prog.ticks[s.id]).length;
+  const all = ss.filter(s => s.kind !== 'rest' && !(s.off && results[s.id].status === 'none')), doneAll = all.filter(s => (results[s.id] && results[s.id].status !== 'none') || D().prog.ticks[s.id]).length;
   return `<section><p class="eyebrow">${esc(plan.source === 'generated' ? 'Built for you' : 'Uploaded plan')}</p><h1>${esc(plan.name)}</h1>
     <div class="progress"><span>${doneAll} of ${all.length} sessions done</span><div class="bar"><i style="width:${all.length ? doneAll / all.length * 100 : 0}%"></i></div></div></section>
+    ${timeOffCard()}
     ${racesCard()}
     <p class="note">Tap ⋯ on any session to change it, move it or delete it.</p>
     <div class="weeks">${weeks}</div>`;
@@ -621,6 +638,9 @@ function viewSettings() {
     <div class="actions left"><button class="btn" data-act="rename">Rename</button><button class="btn" data-act="export">Download as JSON</button><button class="btn" data-act="replace">New or uploaded plan</button><button class="btn" data-act="profile">Edit running profile</button></div>
   </section>
   ${installCard(false)}
+  <section class="card whatsnew"><h3>What’s new</h3>
+    ${CHANGES.map((c, i) => `<details ${i === 0 ? 'open' : ''}><summary><b>Version ${c.version}</b> <span class="mono">${fmtDay(c.date, { day: 'numeric', month: 'short', year: 'numeric' })}</span></summary><ul>${c.items.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`).join('')}
+  </section>
   <section class="card"><h3>Account</h3>
     <p class="muted">${S.local ? 'Using Splits on this device only, without an account.' : `Signed in as ${esc(S.user.email)}.`}</p>
     <div class="actions left">${S.local ? (S.fb ? '<button class="btn" data-act="leave-local">Sign in with Google instead</button>' : '') : '<button class="btn" data-act="signout">Sign out</button>'}<button class="btn danger" data-act="wipe">Delete my data</button></div>
@@ -753,6 +773,120 @@ function checkBase(f) {
   return { type: t };
 }
 
+// ---------- time off (sick, injured, away) ----------
+const isKeySession = s => s && s.check && ['reps', 'tempo', 'prog', 'tt'].includes(s.check.type);
+function timeOffCard() {
+  const list = (D().prog.timeoff || []).filter(t => t.days.some(d => d >= addDays(todayYmd(), -28)));
+  if (!list.length) return `<section class="card"><div class="row-between"><h3>Time off</h3><button class="btn small" data-act="timeoff">+ Add</button></div><p class="muted">Sick, injured or away? Mark the days and choose how the plan carries on.</p></section>`;
+  const mode = { keep: 'plan kept as it is', ease: 'easing back in', catchup: 'catching up' };
+  return `<section class="card"><div class="row-between"><h3>Time off</h3><button class="btn small" data-act="timeoff">+ Add</button></div>
+    <ul class="racelist">${list.map(t => `<li><span class="mono">${fmtDay(t.days[0], { day: 'numeric', month: 'short' })}</span><span><b>${t.days.length} day${t.days.length > 1 ? 's' : ''}, ${t.reason}</b><small>${mode[t.mode]}${t.note ? ' · ' + esc(t.note) : ''}</small></span><button class="icon" data-act="undo-timeoff" data-key="${t.key}" aria-label="Remove this time off">✕</button></li>`).join('')}</ul></section>`;
+}
+
+function openTimeOff() {
+  const today = todayYmd(), off = offMap();
+  const days = Array.from({ length: 20 }, (_, i) => addDays(today, i - 6));
+  const sel = new Set(days.filter(d => d >= today && off[d]).length ? [] : [today]);
+  const dlg = document.createElement('dialog');
+  dlg.className = 'sheetdlg';
+  const chip = d => `<button type="button" class="chip daychip${sel.has(d) ? ' on' : ''}${off[d] ? ' taken' : ''}" data-day="${d}" ${off[d] ? 'disabled title="Already marked as time off"' : ''}><small>${DAYS[dayIndex(d)]}</small>${fmtDay(d, { day: 'numeric' })}${d === today ? '<i>today</i>' : ''}</button>`;
+  dlg.innerHTML = `<form method="dialog" class="form" novalidate><h3>Time off</h3>
+    ${field('Why', `<select name="reason"><option value="sick">Sick</option><option value="injured">Injured</option><option value="away">Away or busy</option></select>`)}
+    <div><p class="mini">Days off (tap to select)</p>
+      <div class="chips quick"><button type="button" class="btn small" data-q="today">Today</button><button type="button" class="btn small" data-q="3">Next 3 days</button><button type="button" class="btn small" data-q="week">Rest of this week</button><button type="button" class="btn small" data-q="none">Clear</button></div>
+      <div class="daygrid">${days.map(chip).join('')}</div><p class="note" data-count></p></div>
+    <fieldset class="modes"><legend class="mini">Then</legend>
+      <label class="check"><input type="radio" name="mode" value="ease" checked><span><b>Ease back in</b> <small>(recommended)</small><br><small>The first days back are lighter: fewer reps, a slower pace, shorter long runs.</small></span></label>
+      <label class="check"><input type="radio" name="mode" value="keep"><span><b>Keep the plan as it is</b><br><small>Skip these days and carry on with the plan.</small></span></label>
+      <label class="check"><input type="radio" name="mode" value="catchup"><span><b>Catch up</b><br><small>Fit the key sessions you missed into the next 10 days, in place of easy runs, never two hard days in a row.</small></span></label>
+    </fieldset>
+    <p class="warn" data-warn hidden>After an illness, catching up raises the risk of relapse or injury: a few days off costs very little fitness. If you had a fever or chest symptoms, choose Ease back in.</p>
+    <p class="err" hidden></p>
+    <div class="actions"><button value="cancel" class="btn" formnovalidate>Cancel</button><button value="save" class="btn primary">Save</button></div></form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  const sync = () => {
+    form.querySelectorAll('.daychip').forEach(b => b.classList.toggle('on', sel.has(b.dataset.day)));
+    form.querySelector('[data-count]').textContent = sel.size ? `${sel.size} day${sel.size > 1 ? 's' : ''} selected` : 'No days selected';
+    form.querySelector('[data-warn]').hidden = !(form.mode.value === 'catchup' && form.reason.value !== 'away');
+  };
+  form.addEventListener('click', e => {
+    const d = e.target.closest('.daychip'); if (d && !d.disabled) { sel.has(d.dataset.day) ? sel.delete(d.dataset.day) : sel.add(d.dataset.day); sync(); return; }
+    const q = e.target.closest('[data-q]'); if (!q) return;
+    sel.clear();
+    const add = n => { for (let i = 0; i < n; i++) { const x = addDays(today, i); if (!off[x]) sel.add(x); } };
+    if (q.dataset.q === 'today') add(1); else if (q.dataset.q === '3') add(3); else if (q.dataset.q === 'week') add(7 - dayIndex(today));
+    sync();
+  });
+  form.addEventListener('change', e => { if (e.target.name === 'reason') form.mode.value = e.target.value === 'away' ? 'keep' : 'ease'; sync(); });
+  form.addEventListener('submit', e => { if (e.submitter && e.submitter.value === 'save' && !sel.size) { e.preventDefault(); const el = form.querySelector('.err'); el.textContent = 'Select at least one day.'; el.hidden = false; } });
+  sync();
+  dlg.addEventListener('close', () => {
+    const v = dlg.returnValue, reason = form.reason.value, mode = form.mode.value;
+    dlg.remove();
+    if (v === 'save' && sel.size) applyTimeOff([...sel].sort(), reason, mode);
+  });
+  dlg.showModal();
+}
+
+function applyTimeOff(days, reason, mode) {
+  const prog = JSON.parse(JSON.stringify(D().prog));
+  prog.timeoff = prog.timeoff || []; prog.eases = prog.eases || {};
+  const rec = { key: Date.now().toString(36), days, reason, mode, moves: {}, eases: [], skips: [], note: '' };
+  const today = todayYmd(), last = days[days.length - 1];
+  const back = last >= today ? addDays(last, 1) : today;
+  // the plan as it will be with these days off
+  const offNow = { ...offMap() }; days.forEach(d => { offNow[d] = reason; });
+  const ss = sessions().map(s => ({ ...s, off: s.kind !== 'rest' && s.kind !== 'race' && offNow[s.date] ? reason : s.off }));
+  const races = (D().plan.races || []).map(r => r.date);
+  const ease = (from, n) => {
+    for (const s of ss) if (!s.off && s.date >= from && s.date < addDays(from, n) && s.check && (isKeySession(s) || s.check.type === 'long') && s.check.type !== 'tt' && !prog.eases[s.id]) { prog.eases[s.id] = true; rec.eases.push(s.id); }
+  };
+  if (mode === 'ease') {
+    const n = Math.min(7, Math.max(3, days.length + 1));
+    ease(back, n);
+    rec.note = rec.eases.length ? `${rec.eases.length} session${rec.eases.length === 1 ? '' : 's'} lighter over the next ${n} days` : `nothing hard in the next ${n} days, so nothing to lighten`;
+  } else if (mode === 'catchup') {
+    const start = reason === 'away' ? back : addDays(back, 2);
+    if (reason !== 'away') ease(back, 2);
+    const missed = ss.filter(s => s.off && days.includes(s.date) && isKeySession(s)).sort((a, b) => a.date < b.date ? -1 : 1);
+    const dateOf = id => rec.moves[id] || (ss.find(x => x.id === id) || {}).date;
+    const hardOn = d => ss.some(x => !x.off && !rec.skips.includes(x.id) && dateOf(x.id) === d && (isKeySession(x) || x.kind === 'race' || (x.check && x.check.type === 'long')));
+    let fitted = 0;
+    for (const m of missed) {
+      for (let i = 0; i < 10; i++) {
+        const d = addDays(start, i);
+        if (races.some(r => r >= d && r <= addDays(d, 2))) continue;
+        const here = ss.filter(x => !x.off && !rec.skips.includes(x.id) && dateOf(x.id) === d && x.kind !== 'rest');
+        if (here.some(x => isKeySession(x) || x.kind === 'race' || (x.check && x.check.type === 'long'))) continue;
+        if (hardOn(addDays(d, -1)) || hardOn(addDays(d, 1))) continue;
+        rec.moves[m.id] = prog.moves[m.id] || null; // remember where it was, for undo
+        prog.moves[m.id] = d;
+        const easyRun = here.find(x => x.kind === 'run' && x.check && x.check.type === 'easy');
+        if (easyRun) rec.skips.push(easyRun.id);
+        m.off = null; fitted++;
+        rec.moves[m.id] = { prev: rec.moves[m.id], to: d };
+        break;
+      }
+    }
+    rec.note = missed.length ? `${fitted} of ${missed.length} key session${missed.length > 1 ? 's' : ''} fitted back in` : 'no key sessions were missed';
+  }
+  prog.timeoff.push(rec);
+  S.store.save({ prog });
+  syncWatchSoon(); render();
+  toast(`${days.length} day${days.length > 1 ? 's' : ''} off saved${rec.note ? ': ' + rec.note : ''}.`);
+}
+
+function undoTimeOff(key) {
+  const prog = JSON.parse(JSON.stringify(D().prog));
+  const rec = (prog.timeoff || []).find(t => t.key === key); if (!rec) return;
+  for (const id of rec.eases || []) delete prog.eases[id];
+  for (const [id, mv] of Object.entries(rec.moves || {})) { if (mv && mv.prev) prog.moves[id] = mv.prev; else delete prog.moves[id]; }
+  prog.timeoff = prog.timeoff.filter(t => t.key !== key);
+  S.store.save({ prog });
+  syncWatchSoon(); render(); toast('Time off removed; the plan is back as it was.');
+}
+
 // ---------- races ----------
 function racesCard() {
   const plan = D().plan, today = todayYmd();
@@ -855,12 +989,12 @@ async function sendToWatch(quiet = false) {
   const { ss, results, targets } = computed();
   const today = todayYmd(), end = addDays(today, 13);
   const p = D().profile || {};
-  const list = ss.filter(s => s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap() })).filter(Boolean);
+  const list = ss.filter(s => !s.off && s.date >= today && s.date <= end && results[s.id].status === 'none').map(s => workoutFor(s, targets, { cap: cap(), maxHR: maxHR(), longCap: longCap() })).filter(Boolean);
   if (!quiet) toast(`Sending ${list.length} sessions…`);
   try {
     if (list.length) await S.ic.upsertWorkouts(list);
     // remove workouts Splits sent earlier that no longer match the plan (deleted, moved, swapped to rest)
-    const keep = new Map(ss.filter(s => s.date >= today && s.date <= end && s.kind !== 'rest').map(s => [s.id, s.date]));
+    const keep = new Map(ss.filter(s => !s.off && s.date >= today && s.date <= end && s.kind !== 'rest').map(s => [s.id, s.date]));
     let removed = 0;
     for (const e of await S.ic.splitsWorkouts(today, end).catch(() => [])) {
       if (keep.get(e.id) !== e.date) { try { await S.ic.deleteEvent(e.eventId); removed++; } catch (err) {} }
@@ -890,6 +1024,8 @@ document.addEventListener('click', async e => {
     case 'move': case 'edit': openEditor(id); break;
     case 'add-session': openEditor(null, b.dataset.date); break;
     case 'add-race': openRace(null); break;
+    case 'timeoff': openTimeOff(); break;
+    case 'undo-timeoff': if (confirm('Remove this time off and put those sessions back?')) undoTimeOff(b.dataset.key); break;
     case 'edit-race': openRace(+b.dataset.i); break;
     case 'rebuild': rebuildPlan(); break;
     case 'rename': { const n = prompt('Plan name', D().plan.name); if (n && n.trim()) { savePlan(p => { p.name = n.trim().slice(0, 80); }); render(); } break; }
