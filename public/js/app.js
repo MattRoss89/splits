@@ -1081,6 +1081,7 @@ function openRace(i) {
     <label class="check"><input type="checkbox" name="hilly" ${r.hilly || r.course ? 'checked' : ''}> Hilly course</label>
     <fieldset class="racerow"><legend>Course, for per-kilometre pacing</legend>
       <p class="note coursenote">${r.course ? `Course loaded: ${r.course.km} km, +${r.course.up} m / −${r.course.down} m. Add another to replace it.` : 'Optional. Pick a run you’ve done on the course, or add a GPX file of the route.'}</p>
+      ${r.course ? '<button type="button" class="btn link small" data-a="rmcourse">Remove the course</button>' : ''}
       ${S.ic ? '<button type="button" class="btn small" data-a="pickrun">Use one of my runs</button><div class="runpick" hidden></div>' : '<p class="note">Connect intervals.icu to use one of your runs on the course.</p>'}
       ${field('Or a GPX file', '<input type="file" name="gpx" accept=".gpx,application/gpx+xml">', 'From the race website, a Strava or plotaroute.com route, or the Garmin Connect website.')}
     </fieldset>
@@ -1090,32 +1091,54 @@ function openRace(i) {
   document.body.appendChild(dlg);
   const form = dlg.querySelector('form');
   // a run on the course, from intervals.icu
-  let picked = null;
+  let picked = null, candidate = null, removeCourse = false, allRuns = null;
   const note = t => { form.querySelector('.coursenote').textContent = t; };
+  const box = () => form.querySelector('.runpick');
+  const drawRuns = () => {
+    const el = box(), km = +form.km.value || 0, q = (el.querySelector('[name=runq]') || {}).value || '', near = el.querySelector('[name=near]') ? el.querySelector('[name=near]').checked : !!km;
+    const words = (q || form.name.value).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
+    const score = a => words.filter(w => a.name.toLowerCase().includes(w)).length;
+    let list = allRuns.filter(a => !near || !km || (a.distanceKm >= km * 0.85 && a.distanceKm <= km * 1.15));
+    if (q.trim()) list = list.filter(a => score(a) > 0);
+    list.sort((a, b) => score(b) - score(a) || (a.date < b.date ? 1 : -1));
+    el.querySelector('.runlist').innerHTML = list.slice(0, 40).map(a => `<li><button type="button" class="runrow" data-run="${esc(a.id)}"><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short', year: '2-digit' })}</span><span>${esc(a.name || 'Run')}</span><span class="mono">${a.distanceKm} km</span></button></li>`).join('')
+      || `<li class="muted runempty">${near && km ? `No runs of ${Math.round(km * 0.85)}–${Math.round(km * 1.15)} km${q ? ' with that name' : ''}. Untick “About ${km} km only” to see shorter or longer runs.` : 'No runs found.'}</li>`;
+  };
+  form.addEventListener('input', e => { if (e.target.name === 'runq' || e.target.name === 'near') drawRuns(); });
   form.addEventListener('click', async e => {
-    const btn = e.target.closest('[data-a=pickrun]'), row = e.target.closest('[data-run]');
-    const box = form.querySelector('.runpick');
-    if (btn) {
-      box.hidden = false; box.innerHTML = '<p class="muted">Looking through your runs…</p>';
+    const a = e.target.closest('[data-a]'), row = e.target.closest('[data-run]');
+    if (a && a.dataset.a === 'rmcourse') { removeCourse = true; picked = null; candidate = null; note('Course will be removed when you save. The pacing goes back to averages.'); return; }
+    if (a && a.dataset.a === 'useanyway' && candidate) { picked = candidate; candidate = null; removeCourse = false; form.hilly.checked = true; note(`Using it: +${picked.up} m / −${picked.down} m, stretched to ${picked.km} km. Save to keep it.`); return; }
+    if (a && a.dataset.a === 'pickrun') {
+      const el = box(); el.hidden = false; el.innerHTML = '<p class="muted">Looking through your runs…</p>';
       try {
-        const km = +form.km.value || 0, words = form.name.value.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
-        const acts = (await S.ic.activities(addDays(todayYmd(), -730), todayYmd())).filter(a => /Run/i.test(a.type) && a.distanceKm >= (km ? km * 0.6 : 5) && (!km || a.distanceKm <= km * 1.4));
-        const score = a => words.filter(w => a.name.toLowerCase().includes(w)).length;
-        acts.sort((a, b) => score(b) - score(a) || (a.date < b.date ? 1 : -1));
-        box.innerHTML = acts.length ? `<p class="mini">Runs${km ? ` of ${Math.round(km * 0.6)}–${Math.round(km * 1.4)} km` : ''} from the last two years. Tap the one on the course.</p><ul class="runlist">${acts.slice(0, 30).map(a => `<li><button type="button" class="runrow" data-run="${esc(a.id)}"><span class="mono">${fmtDay(a.date, { day: 'numeric', month: 'short', year: '2-digit' })}</span><span>${esc(a.name || 'Run')}</span><span class="mono">${a.distanceKm} km</span></button></li>`).join('')}</ul>` : '<p class="muted">No runs of about this distance in the last two years.</p>';
-      } catch (err) { box.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+        allRuns = (await S.ic.activities(addDays(todayYmd(), -1095), todayYmd())).filter(x => /Run/i.test(x.type) && x.distanceKm >= 3);
+        const km = +form.km.value || 0;
+        el.innerHTML = `<p class="mini">Your runs from the last three years. Tap the one you ran on the race course.</p>
+          <div class="runfilter"><input name="runq" type="search" placeholder="Search by name, e.g. bay"> ${km ? `<label class="check"><input type="checkbox" name="near" checked> About ${km} km only</label>` : ''}</div>
+          <ul class="runlist"></ul>`;
+        drawRuns();
+      } catch (err) { el.innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+      return;
     }
     if (row) {
-      box.querySelectorAll('.runrow').forEach(b => b.classList.toggle('on', b === row));
-      note('Reading the route…');
+      box().querySelectorAll('.runrow').forEach(b => b.classList.toggle('on', b === row));
+      const name = row.querySelector('span:nth-child(2)').textContent, km = +form.km.value || 0;
+      picked = null; candidate = null; note('Reading the route…');
       try {
         const pts = await S.ic.track(row.dataset.run);
         if (pts.length < 10) throw new Error('That run has no GPS route.');
         if (pts.some(p => p.ele == null)) note('Looking up the heights along the route…');
-        picked = courseProfile(await fillElevation(pts), +form.km.value || null);
-        form.hilly.checked = true;
-        note(`Course from ${row.querySelector('span:nth-child(2)').textContent}: ${picked.fileKm} km run, +${picked.up} m / −${picked.down} m${picked.fileKm && Math.abs(picked.fileKm - picked.km) > 0.5 ? `, stretched to ${picked.km} km` : ''}. Save to use it.`);
-      } catch (err) { picked = null; note('Couldn’t use that run: ' + err.message); }
+        const c = courseProfile(await fillElevation(pts), km || null);
+        if (km && Math.abs(c.fileKm - km) / km > 0.1) {
+          candidate = c;
+          note(`${name} was ${c.fileKm} km and the race is ${km} km, so it’s probably a different course. Pick another run, or use it anyway.`);
+          form.querySelector('.coursenote').insertAdjacentHTML('beforeend', ' <button type="button" class="btn link small" data-a="useanyway">Use it anyway</button>');
+        } else {
+          picked = c; removeCourse = false; form.hilly.checked = true;
+          note(`Course from ${name}: ${c.fileKm} km, +${c.up} m / −${c.down} m. Save to use it.`);
+        }
+      } catch (err) { note('Couldn’t use that run: ' + err.message); }
     }
   });
   form.addEventListener('submit', e => {
@@ -1138,7 +1161,7 @@ function openRace(i) {
     if (v !== 'save') return;
     const km = +f.km || 0, goal = f.goal.trim(), name = f.name.trim(), date = f.date;
     // a course file gives the climb and descent of every kilometre
-    let course = picked || (isNew ? null : r.course || null);
+    let course = picked || (removeCourse || isNew ? null : r.course || null);
     if (gpxFile) {
       toast('Reading the course…');
       try {

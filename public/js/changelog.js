@@ -2,6 +2,7 @@
 export const CHANGES = [
   { version: '1.5', date: '2026-12-16', items: [
     'Race course from one of your runs: on a race, tap “Use one of my runs” and pick a run you did on the course. Splits takes its route and hills from intervals.icu, no file needed.',
+    'Search your runs by name, and a warning if the run’s distance doesn’t match the race. You can also remove a course.',
   ] },
   { version: '1.4', date: '2026-12-16', items: [
     'Light mode: Settings → Appearance lets you pick Light, Dark, or Match phone.',
