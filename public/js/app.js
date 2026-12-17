@@ -8,7 +8,7 @@ import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, P
 
 import { VERSION, BUILD } from './version.js';
 import { CHANGES } from './changelog.js';
-import { racePacing, raceWorkout, needsFuel, fuelLessons, weekSummary, strengthTemplate, lastLift, liftProgress, setsText, parseGPX, fillElevation, courseProfile } from './extras.js';
+import { whyFor, racePacing, raceWorkout, needsFuel, fuelLessons, weekSummary, strengthTemplate, lastLift, liftProgress, setsText, parseGPX, fillElevation, courseProfile } from './extras.js';
 const $ = s => document.querySelector(s);
 const root = $('#app');
 
@@ -536,6 +536,7 @@ function viewToday() {
     ${tp && tp.why ? `<p class="note">${esc(tp.why)}</p>` : ''}
     ${main && main.details ? `<p class="details">${esc(main.details)}</p>` : ''}
     ${sheet}
+    ${whyHtml(main)}
     <p class="also"><button class="btn link small" data-act="timeoff">${offToday ? 'Change time off' : 'Sick or taking time off?'}</button></p>
     ${main && main.kind === 'strength' ? `<div class="actions left"><button class="btn small primary" data-act="lifts" data-id="${main.id}">${(D().prog.lifts || {})[main.id] ? 'Edit logged sets' : 'Log sets'}</button></div>` : ''}
     ${main && needsFuel(main) ? `<div class="actions left"><button class="btn small" data-act="fuel" data-id="${main.id}">${(D().prog.fuel || {})[main.id] ? 'Edit fuelling log' : 'Log fuelling'}</button></div>` : ''}
@@ -723,6 +724,7 @@ function openEditor(id, newDate) {
   dlg.className = 'sheetdlg';
   dlg.innerHTML = `<form method="dialog" class="form" novalidate>
     <h3>${isNew ? 'Add a session' : 'Edit session'}</h3>
+    ${!isNew ? whyHtml(cur) : ''}
     ${!isNew && (raw.kind === 'strength' || needsFuel(cur)) ? `<div class="actions left">${raw.kind === 'strength' ? `<button type="button" class="btn small" data-open="lifts">Log sets</button>` : ''}${needsFuel(cur) ? `<button type="button" class="btn small" data-open="fuel">Fuelling log</button>` : ''}</div>` : ''}
     <div class="row2">${field('Date', `<input type="date" name="date" value="${date}" min="${plan.start}">`, !isNew && cur.date !== cur.date0 ? `Planned for ${fmtDay(cur.date0, { weekday: 'short', day: 'numeric', month: 'short' })}` : '')}${field('Type', `<select name="kind">${opt(KIND_LABELS, raw.kind)}</select>`)}</div>
     ${field('What to do', `<input name="title" value="${esc(raw.title)}" placeholder="e.g. 6 × 800 m at {p}, 75 s jog">`, 'Write {p} where the target pace should show.')}
@@ -1032,6 +1034,15 @@ function openLifts(id) {
 }
 
 // ---------- weekly summary ----------
+// ---------- why this session ----------
+function whyHtml(s, open = false) {
+  if (!s) return '';
+  const { targets } = computed(), today = todayYmd();
+  const race = (D().plan.races || []).filter(r => r.date >= s.date && r.priority !== 'B').sort((a, b) => a.date < b.date ? -1 : 1)[0] || (D().plan.races || []).find(r => r.date >= s.date);
+  const w = whyFor(s, { race, daysToRace: race ? daysBetween(s.date, race.date) : null, cap: capFor(s.date, 'easy'), longCap: capFor(s.date, 'long'), targetPace: (targets[s.id] || {}).pace });
+  if (!w) return '';
+  return `<details class="why"${open ? ' open' : ''}><summary>Why this session?</summary><p>${esc(w.what)}</p>${w.now ? `<p class="muted">${esc(w.now)}</p>` : ''}${w.tip ? `<p><b>Get it right:</b> ${esc(w.tip)}</p>` : ''}</details>`;
+}
 function raceSoonCard() {
   const today = todayYmd(), races = D().plan.races || [];
   const i = races.findIndex(r => r.date >= today && r.date <= addDays(today, 7) && pacingFor(r));

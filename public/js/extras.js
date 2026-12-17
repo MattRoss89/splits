@@ -199,3 +199,59 @@ export function courseProfile(pts, raceKm) {
 // How much a kilometre's climbing and descending changes its time, as a factor on flat pace.
 // About 3.3% slower per 1% of climb; descents help about half as much, and nothing beyond 8%.
 export const gradeFactor = (up, down, lenKm = 1) => 1 + 0.033 * (up / (lenKm * 10)) - 0.018 * Math.min(down / (lenKm * 10), 8);
+
+// ---------- why this session ----------
+// Plain-language reasons for a session: what it trains, why now in the plan, and how to get it right.
+// ctx: { race: next main race {name, date, distanceKm, hilly}, daysToRace, goalPace (s/km), cap, longCap, targetPace (s/km) }
+export function whyFor(s, ctx = {}) {
+  if (!s) return null;
+  const c = s.check || {}, t = (s.title || '').toLowerCase(), out = { what: '', now: '', tip: '' };
+  const race = ctx.race, d = ctx.daysToRace, rn = race ? race.name : 'your race';
+  const hilly = /hill/.test(t);
+  const repDist = c.dist || (c.sec && ctx.targetPace ? c.sec / ctx.targetPace * 1000 : 0);
+  if (s.kind === 'rest') {
+    out.what = 'Fitness is built while you recover, not while you train. Rest lets muscles, tendons and your immune system catch up with the work.';
+    out.tip = 'Sleep, eat well, and keep any movement gentle: a walk or mobility is fine.';
+  } else if (s.kind === 'strength') {
+    out.what = 'Strength work makes your legs and trunk more resilient, so you can handle more running without injury, and helps you hold form when tired.' + (/hyrox|sled|wall ball|lunge/.test(t) ? ' It also builds the muscular endurance Hyrox stations need.' : '');
+    out.tip = 'Keep two reps in the tank on every set. Sore legs shouldn’t spoil your next key run.';
+  } else if (c.type === 'easy') {
+    out.what = 'Easy running builds your aerobic engine: more capillaries, more mitochondria, a stronger heart. It’s most of your training, and it’s what lets you absorb the hard days.';
+    out.tip = `Keep your heart rate under ${ctx.cap || 'the cap'} bpm, even if that means walking up hills. Too fast turns it into junk miles that tire you without making you fitter.`;
+  } else if (c.type === 'long') {
+    out.what = 'The long run builds endurance: it teaches your body to burn fat, store more fuel, and keep your legs going when you’re tired.' + (hilly ? ' The hills add strength for a hilly course.' : '');
+    out.tip = `Stay under ${ctx.longCap || ctx.cap || 'the cap'} bpm. Practise race-day fuelling if it’s over 90 minutes.`;
+  } else if (c.type === 'prog') {
+    out.what = 'A long run with a faster section teaches you to run goal pace on tired legs, which is exactly what the second half of a race asks of you.';
+    out.tip = 'Keep the easy part truly easy, so you arrive at the fast part ready to hold it. Take a gel before it starts.';
+  } else if (c.type === 'reps' && !c.pace) {
+    out.what = hilly ? 'Hill reps build power and strength in your calves, glutes and hips with less impact than flat sprints. They’re strength training that looks like running.' : 'Reps by effort build your speed and running economy without chasing a number on the watch.';
+    out.tip = 'Run hard but controlled, about 8 out of 10. Drive your arms, stay tall, and jog back down easy.';
+  } else if (c.type === 'reps') {
+    if (repDist && repDist <= 500) { out.what = 'Short fast reps improve speed and running economy: your legs learn to turn over quickly and waste less energy at every pace.'; }
+    else if (repDist && repDist >= 1500) { out.what = 'Long reps sit between threshold and VO2 max. They build the ability to hold a hard pace for a long time, which matters most for 10 km to half marathon.'; }
+    else { out.what = 'Reps of 2 to 5 minutes work your VO2 max, the top end of your aerobic engine. Raising it lifts every pace below it, race pace included.'; }
+    out.tip = 'Hit the pace from the first rep, not faster. The last rep should feel like you could do one more.';
+  } else if (c.type === 'tempo') {
+    out.what = 'Tempo running raises your lactate threshold: the fastest pace you can hold before fatigue builds quickly. A higher threshold means a faster half marathon and a more comfortable 30 km.';
+    out.tip = 'Comfortably hard: you can speak in short sentences. If you can’t, you’re running too fast.';
+  } else if (c.type === 'tt') {
+    out.what = 'A time trial is a fitness check. Your result resets the paces for every session after it, so the plan keeps matching how fit you really are.';
+    out.tip = 'Warm up properly, start a little controlled, and race the last third.';
+  } else if (c.type === 'race') {
+    out.what = race && race.date === s.date ? `This is ${rn}: everything has been building to today.` : 'A tune-up race gives you race practice (pacing, fuelling, nerves) and a fitness check before your main race.';
+    out.tip = 'Start a little slower than goal pace, settle, then race the last fifth. Follow your fuelling plan.';
+  } else {
+    return null;
+  }
+  // why now
+  if (race && d != null && d >= 0) {
+    if (d <= 3) out.now = `${rn} is ${d === 0 ? 'today' : d === 1 ? 'tomorrow' : 'in ' + d + ' days'}. Everything now is about arriving fresh.`;
+    else if (d <= 14) out.now = `Taper: ${d} days to ${rn}. Sessions keep some speed in your legs while the volume drops, so you start rested.`;
+    else if (d <= 56) out.now = `Race-specific phase, ${Math.round(d / 7)} weeks to ${rn}. Sessions get closer to what the race asks${race.hilly ? ', including hills' : ''}.`;
+    else out.now = `Building phase, ${Math.round(d / 7)} weeks to ${rn}. This is where the base for race-specific work is laid.`;
+  }
+  if (s.eased) out.now = (out.now ? out.now + ' ' : '') + 'Eased today: about a third less work and a little slower, because recovery looked low.';
+  if (s.swapped) out.now = (out.now ? out.now + ' ' : '') + 'Swapped to easy today so you recover for the next key session.';
+  return out;
+}

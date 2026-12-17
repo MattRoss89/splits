@@ -60,3 +60,22 @@ test('strength titles with notes use the library', () => {
   assert.equal(strengthTemplate('Strength A + B · 2 moderate sets each').key, 'A+B');
   assert.deepEqual(strengthTemplate('Strength · goblet squat, push-up · 3 sets').exercises, ['Goblet squat', 'Push-up']);
 });
+
+import { whyFor } from '../public/js/extras.js';
+test('why this session covers every kind', () => {
+  const race = { name: 'Bay to Bay', date: '2027-01-17', hilly: true };
+  const base = { race, daysToRace: 30, cap: 150, longCap: 155, targetPace: 240 };
+  for (const s of [
+    { kind: 'run', title: 'Easy 40 min', check: { type: 'easy' } },
+    { kind: 'run', title: 'Long run 18 km hilly', check: { type: 'long' } },
+    { kind: 'run', title: 'Prog', check: { type: 'prog', km: 22, fast: 5 } },
+    { kind: 'run', title: '8 × 90 s hill reps', check: { type: 'reps', n: 8, sec: 90 } },
+    { kind: 'run', title: '6 × 800 m', check: { type: 'reps', n: 6, dist: 800, pace: 230 } },
+    { kind: 'run', title: 'Tempo', check: { type: 'tempo', min: 20, pace: 270 } },
+    { kind: 'run', title: 'Parkrun', check: { type: 'tt', dist: 5000 } },
+    { kind: 'strength', title: 'Strength A' },
+    { kind: 'rest', title: 'Rest' },
+  ]) { const w = whyFor(s, base); assert.ok(w && w.what.length > 40, s.title); assert.match(w.now, /Race-specific/); }
+  assert.match(whyFor({ kind: 'run', title: '8 × 90 s hill reps', check: { type: 'reps', n: 8, sec: 90 } }, base).what, /Hill reps/);
+  assert.match(whyFor({ kind: 'run', title: 'x', check: { type: 'easy' } }, { ...base, daysToRace: 10 }).now, /Taper/);
+});

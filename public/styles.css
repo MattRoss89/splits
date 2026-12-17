@@ -267,3 +267,9 @@ dialog.wide{max-width:560px}
 .runfilter{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
 .runfilter input[type=search]{flex:1;min-width:150px}
 .runempty{padding:10px}
+.why{margin:10px 0 4px;border-top:1px dotted var(--rule);padding-top:8px}
+.why summary{cursor:pointer;color:var(--track);font-weight:600;list-style:none}
+.why summary::-webkit-details-marker{display:none}
+.why summary::before{content:'＋ ';}
+.why[open] summary::before{content:'− ';}
+.why p{margin:6px 0}
