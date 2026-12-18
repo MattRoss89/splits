@@ -8,7 +8,8 @@ import { loadCycle, saveCycle, phaseOn, capAllowance, phaseNote, nextPeriodIn, P
 
 import { VERSION, BUILD } from './version.js';
 import { CHANGES } from './changelog.js';
-import { whyFor, racePacing, raceWorkout, needsFuel, fuelLessons, weekSummary, strengthTemplate, lastLift, liftProgress, setsText, parseGPX, fillElevation, courseProfile } from './extras.js';
+import { vdotFrom, predict, bestSegment, fitnessEstimate, paceFactor, followsFitness, isCandidate, EFFORT_DISTANCES } from './fitness.js';
+import { gradeFactor, whyFor, racePacing, raceWorkout, needsFuel, fuelLessons, weekSummary, strengthTemplate, lastLift, liftProgress, setsText, parseGPX, fillElevation, courseProfile } from './extras.js';
 const $ = s => document.querySelector(s);
 const root = $('#app');
 
@@ -145,7 +146,8 @@ function offMap() { const m = {}; for (const t of (D().prog.timeoff || [])) for 
 const OFF_LABEL = { sick: 'sick', injured: 'injured', away: 'away', replaced: 'replaced by a catch-up session' };
 function computed() {
   const ss = sessions();
-  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor });
+  const f = D().prog.fitness;
+  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor, paceAdj: f && f.factor && f.factor !== 1 ? { factor: f.factor, from: f.from, follows: followsFitness } : null });
   return { ss, ...c };
 }
 
@@ -155,7 +157,7 @@ async function refresh() {
   S.sync.busy = true; S.sync.err = null; render();
   try {
     const plan = D().plan, today = todayYmd();
-    const oldest = [plan && plan.start, daysAgo(56)].filter(Boolean).sort()[0];
+    const oldest = [plan && plan.start, daysAgo(112)].filter(Boolean).sort()[0]; // 16 weeks, for the fitness estimate
     const [acts, wellness] = await Promise.all([S.ic.activities(oldest, today), S.ic.wellness(daysAgo(28), today).catch(() => [])]);
     S.acts = acts; S.wellness = wellness; S.sync.at = Date.now();
     try { localStorage.setItem('splits.data.' + S.user.uid, JSON.stringify({ acts, wellness, at: S.sync.at })); } catch (e) {}
@@ -166,9 +168,83 @@ async function refresh() {
     for (const id of ids) {
       try { S.laps[id] = await S.ic.laps(id); render(); } catch (e) { if (e.status === 429) break; }
     }
+    await updateFitness();
   } catch (e) { S.sync.err = e.message; }
   S.sync.busy = false; render();
 }
+// ---------- current fitness ----------
+// Looks inside races, time trials, parkruns and quick runs from the last 16 weeks for the best efforts.
+async function updateFitness() {
+  const runs = S.acts.filter(a => /Run/i.test(a.type) && a.distanceKm >= 3);
+  if (!runs.length) { S.fitness = null; return; }
+  const quickest = Math.min(...runs.map(a => a.paceSecPerKm || 999));
+  const { ss, actsFor } = computed();
+  const raceIds = new Set(ss.filter(s => s.check && ['tt', 'race'].includes(s.check.type)).flatMap(s => actsFor(s).map(a => a.id)));
+  const cands = runs.filter(a => raceIds.has(a.id) || isCandidate(a, quickest)).sort((a, b) => (a.paceSecPerKm || 999) - (b.paceSecPerKm || 999)).slice(0, 15);
+  const efforts = [];
+  for (const a of runs) if (a.durationSec) efforts.push({ date: a.date, m: a.distanceKm * 1000, sec: a.durationSec, label: `${a.name || 'Run'}: ${a.distanceKm} km in ${fmtTime(a.durationSec)}`, actId: a.id });
+  for (const a of cands) {
+    try {
+      const e = await S.ic.efforts(a.id, EFFORT_DISTANCES, bestSegment);
+      for (const [m, sec] of Object.entries(e)) if (+m < a.distanceKm * 1000 - 200) efforts.push({ date: a.date, m: +m, sec, label: `best ${+m >= 21000 ? 'half marathon' : +m / 1000 + ' km'} inside ${a.name || 'a run'}: ${fmtTime(sec)}`, actId: a.id });
+    } catch (e) { if (e.status === 429) break; }
+  }
+  S.fitness = fitnessEstimate(efforts, todayYmd());
+  render();
+}
+// The fitness the current training paces are based on
+function baseVdot() {
+  const f = D().prog.fitness, b = D().profile && D().profile.best;
+  if (f && f.vdot) return f.vdot;
+  return b && b.km && b.time ? vdotFrom(b.km * 1000, b.time) : null;
+}
+const fmtVdot = v => v ? v.toFixed(1) : '–';
+function fitnessPrompt() {
+  const est = S.fitness, base = baseVdot(), f = D().prog.fitness || {};
+  if (!est || !base || !D().plan) return '';
+  if (est.effort.actId && (est.effort.actId === f.dismissed || est.effort.actId === f.actId)) return '';
+  const ratio = paceFactor(base, est.vdot);
+  if (Math.abs(1 - ratio) < 0.01) return '';
+  const today = todayYmd(), { ss, targets } = computed();
+  const next = ss.filter(s => s.date >= today && followsFitness(s)).sort((a, b) => a.date < b.date ? -1 : 1)[0];
+  const tp = next && targets[next.id] ? targets[next.id].pace : null;
+  const sPerKm = tp ? Math.round(Math.abs(tp - tp * ratio)) : Math.round(Math.abs(1 - ratio) * 250);
+  const better = ratio < 1;
+  return `<section class="card fitcard"><h3>${better ? 'You’re fitter' : 'Fitness has dipped'}</h3>
+    <p>Your ${esc(est.effort.label)} (${fmtDay(est.effort.date, { day: 'numeric', month: 'short' })}) puts your fitness at <b>${fmtVdot(est.vdot)}</b>, ${better ? 'up' : 'down'} from ${fmtVdot(base)}.</p>
+    <p class="muted">Update your training paces? Intervals and tempo runs from today get about ${sPerKm} s/km ${better ? 'faster' : 'slower'}${next && tp ? `, e.g. ${fmtDay(next.date, { weekday: 'short', day: 'numeric', month: 'short' })}: ${pace(tp)} → ${pace(Math.round(tp * ratio))} /km` : ''}. Race-pace sessions and easy runs stay as they are.</p>
+    <div class="actions left"><button class="btn small primary" data-act="fit-apply">Update paces</button><button class="btn small" data-act="fit-dismiss">Not now</button></div></section>`;
+}
+function applyFitness() {
+  const est = S.fitness, base = baseVdot(); if (!est || !base) return;
+  const f = D().prog.fitness || {};
+  const factor = Math.min(1.15, Math.max(0.85, (f.factor || 1) * paceFactor(base, est.vdot)));
+  S.store.save({ prog: { ...D().prog, fitness: { vdot: est.vdot, factor: +factor.toFixed(4), from: todayYmd(), actId: est.effort.actId || null, label: est.effort.label, date: est.effort.date } } });
+  render(); syncWatchSoon(); toast('Paces updated. Your watch workouts follow.');
+}
+function fitnessCard() {
+  const est = S.fitness, base = baseVdot(), f = D().prog.fitness;
+  if (!est && !base) return '';
+  const v = est ? est.vdot : base;
+  const races = (D().plan && D().plan.races || []).filter(r => r.date >= todayYmd() && r.distanceKm);
+  const dists = [[5, '5 km'], [10, '10 km'], [21.0975, 'Half marathon'], [30, '30 km'], [42.195, 'Marathon']];
+  return `<section class="card"><h3>Current fitness</h3>
+    <div class="bigstats"><div><b>${fmtVdot(v)}</b><span>fitness score</span></div><div><b>${fmtTime(predict(v, 5000))}</b><span>5 km</span></div><div><b>${fmtTime(predict(v, 10000))}</b><span>10 km</span></div><div><b>${fmtTime(predict(v, 21097))}</b><span>half</span></div></div>
+    <p class="muted">${est ? `From your ${esc(est.effort.label)}, ${fmtDay(est.effort.date, { day: 'numeric', month: 'short' })}.` : 'From the race time in your profile. Sync to update it from your runs.'} The score is a VDOT-style estimate: results older than six weeks count for a little less.</p>
+    ${races.length ? `<dl class="stats">${races.map(r => {
+      if (r.distanceKm > 42.3) return `<div class="row"><dt>${esc(r.name)}</dt><dd>–<small>ultra: too far to predict reliably from shorter races</small></dd></div>`;
+      let pt = predict(v, r.distanceKm * 1000), how = '';
+      // a course file slows the prediction by its hills; the hilly box alone just says so
+      if (r.course && r.course.perKm && r.course.perKm.length) { const n = r.course.perKm.length; pt = Math.round(pt * r.course.perKm.reduce((x, k, i) => x + gradeFactor(k.up, k.down, Math.min(1, r.distanceKm - i)) * Math.min(1, r.distanceKm - i), 0) / r.distanceKm); how = ' · allows for the hills'; }
+      else if (r.hilly) how = ' · flat-course estimate, hills will add time';
+      if (r.distanceKm > 25) how += ' · needs the long runs to match';
+      const g = parseTime(r.goal), diff = g ? pt - g : null;
+      return `<div class="row"><dt>${esc(r.name)}</dt><dd>${fmtTime(pt)}<small>${g ? `goal ${esc(r.goal)} · ${Math.abs(diff) < 60 ? 'on track' : diff > 0 ? fmtTime(diff) + ' to find' : fmtTime(-diff) + ' ahead'}` : ''}${how}</small></dd></div>`; }).join('')}</dl>` : ''}
+    ${f && f.factor && f.factor !== 1 ? `<p class="note">Interval and tempo paces are ${Math.abs(Math.round((1 - f.factor) * 1000) / 10)}% ${f.factor < 1 ? 'faster' : 'slower'} than the plan since ${fmtDay(f.from, { day: 'numeric', month: 'short' })}. <button class="btn link small" data-act="fit-reset">Back to the plan’s paces</button></p>` : ''}
+    ${est && est.all.length > 1 ? `<details class="help"><summary>Best recent efforts</summary><ul>${est.all.map(e => `<li>${fmtDay(e.date, { day: 'numeric', month: 'short' })}: ${esc(e.label)} → ${e.vdot}</li>`).join('')}</ul></details>` : ''}
+  </section>`;
+}
+
 // laps cached on this device load instantly
 function warmLaps() {
   for (const a of S.acts) if (!S.laps[a.id]) { try { const c = localStorage.getItem('splits.laps.' + a.id); if (c) S.laps[a.id] = JSON.parse(c); } catch (e) {} }
@@ -547,6 +623,7 @@ function viewToday() {
     ${stamp}
     <div class="coach">${notes.map(p => `<p>${esc(p)}</p>`).join('')}</div>
   </section>
+  ${fitnessPrompt()}
   ${raceSoonCard()}
   ${weekCard()}
   ${checkin}
@@ -595,6 +672,7 @@ function viewProgress() {
   const today = todayYmd(), plan = D().plan;
   if (!S.ic && !S.acts.length) return `<section><h1>Progress</h1><p class="muted">Connect intervals.icu to see your running, easy-run heart rate and key sessions here.</p><button class="btn primary" data-act="connect">Connect intervals.icu</button></section>`;
   const runs = S.acts.filter(a => /Run/i.test(a.type));
+  const fitHtml = fitnessCard();
   const km = (from, to = today) => runs.filter(a => a.date > from && a.date <= to).reduce((x, a) => x + (a.distanceKm || 0), 0);
   const wk7 = km(addDays(today, -7)), avg4 = km(addDays(today, -28)) / 4;
   const easy = ss.filter(s => s.check && (s.check.type === 'easy' || s.check.type === 'long') && ['hit', 'close', 'miss'].includes(results[s.id].status));
@@ -609,6 +687,7 @@ function viewProgress() {
   const row = (k, v, sub = '', cls = '') => `<div class="row"><dt>${k}</dt><dd class="${cls}">${v}${sub ? `<small>${sub}</small>` : ''}</dd></div>`;
   const recent = [...S.acts].sort((a, b) => (b.start || '').localeCompare(a.start || '')).slice(0, 10);
   return `<section><h1>Progress</h1></section>
+  ${fitHtml}
   <section class="card"><h3>Training</h3><dl class="stats">
     ${row('Last 7 days', wk7.toFixed(1) + ' km', `4-week average ${avg4.toFixed(1)} km`)}
     ${row(`Easy runs under ${cap()} bpm`, easy.length ? `${easyOk} of ${easy.length}` : '–', easy.length && easyOk < easy.length ? 'Slow down on easy days' : '', easy.length && easyOk < easy.length ? 'warn' : 'ok')}
@@ -1283,6 +1362,9 @@ document.addEventListener('click', async e => {
     case 'add-race': openRace(null); break;
     case 'timeoff': openTimeOff(); break;
     case 'pacing': openPacing(+b.dataset.i); break;
+    case 'fit-apply': applyFitness(); break;
+    case 'fit-dismiss': S.store.save({ prog: { ...D().prog, fitness: { ...(D().prog.fitness || {}), dismissed: S.fitness && S.fitness.effort.actId } } }); render(); break;
+    case 'fit-reset': S.store.save({ prog: { ...D().prog, fitness: { dismissed: S.fitness ? S.fitness.effort.actId : null } } }); render(); syncWatchSoon(); toast('Back to the plan’s paces.'); break;
     case 'fuel': openFuel(id); break;
     case 'lifts': openLifts(id); break;
     case 'week-seen': try { localStorage.setItem('splits.weekSeen', b.dataset.week); } catch (e) {} render(); break;

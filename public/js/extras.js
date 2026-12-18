@@ -236,7 +236,7 @@ export function whyFor(s, ctx = {}) {
     out.what = 'Tempo running raises your lactate threshold: the fastest pace you can hold before fatigue builds quickly. A higher threshold means a faster half marathon and a more comfortable 30 km.';
     out.tip = 'Comfortably hard: you can speak in short sentences. If you can’t, you’re running too fast.';
   } else if (c.type === 'tt') {
-    out.what = 'A time trial is a fitness check. Your result resets the paces for every session after it, so the plan keeps matching how fit you really are.';
+    out.what = 'A time trial is a fitness check. Splits uses your result to update your fitness estimate and predicted race times, and offers to move your interval and tempo paces to match.';
     out.tip = 'Warm up properly, start a little controlled, and race the last third.';
   } else if (c.type === 'race') {
     out.what = race && race.date === s.date ? `This is ${rn}: everything has been building to today.` : 'A tune-up race gives you race practice (pacing, fuelling, nerves) and a fitness check before your main race.';

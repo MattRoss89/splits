@@ -68,6 +68,22 @@ export function client(keys) {
       return L;
     },
 
+    // Fastest stretches inside one run (3, 5, 10 km, half), for the fitness estimate. They never change, so they're kept on this device.
+    async efforts(id, distances, bestSegment) {
+      const key = 'splits.eff.' + id;
+      try { const c = localStorage.getItem(key); if (c) return JSON.parse(c); } catch (e) {}
+      const r = await call(`/activity/${encodeURIComponent(id)}/streams.json?types=distance,time`) || [];
+      const list = Array.isArray(r) ? r : Object.entries(r).map(([type, data]) => ({ type, data }));
+      const d = (list.find(x => x.type === 'distance') || {}).data, t0 = (list.find(x => x.type === 'time') || {}).data;
+      const out = {};
+      if (d && d.length > 1) {
+        const t = t0 && t0.length === d.length ? t0 : d.map((_, i) => i);
+        for (const m of distances) { const sec = bestSegment(d, t, m); if (sec) out[m] = sec; }
+      }
+      try { localStorage.setItem(key, JSON.stringify(out)); } catch (e) {}
+      return out;
+    },
+
     // The GPS route and heights of one activity, for race-course pacing
     async track(id) {
       const r = await call(`/activity/${encodeURIComponent(id)}/streams.json?types=latlng,altitude`) || [];

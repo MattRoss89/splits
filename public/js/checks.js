@@ -46,7 +46,7 @@ export const actLabel = a => {
 // sessions: plan sessions with their current date; data: { acts, laps, cap }
 // Returns { results: id -> { status, line, act, pending }, targets: id -> { pace, why } }
 export function runChecks(sessions, data, today = todayYmd()) {
-  const { acts = [], laps = {}, cap = 150, capFor } = data;
+  const { acts = [], laps = {}, cap = 150, capFor, paceAdj } = data;
   const results = {}, targets = {};
   const actsFor = s => acts.filter(a => a.date === s.date && kindMatch(s.kind, a.type));
   const last = {};
@@ -56,6 +56,8 @@ export function runChecks(sessions, data, today = todayYmd()) {
     if (c && c.pace) {
       const prev = last[c.cat];
       let p = c.pace, why = '';
+      // fitness update: reps and tempo from that day on move with the new estimate
+      if (paceAdj && paceAdj.factor && paceAdj.factor !== 1 && s.date >= paceAdj.from && paceAdj.follows(s)) { p = Math.round(c.pace * paceAdj.factor); why = `${pace(c.pace)} in the plan, ${p < c.pace ? 'faster' : 'slower'} with your current fitness.`; }
       if (prev && prev.missed && p < prev.pace && !/race pace/i.test(s.title)) { p = prev.pace; why = `Held at ${pace(p)}: the last ${c.cat === 'int' ? 'interval' : 'tempo'} session missed its target.`; }
       // an eased session (low readiness) runs 5 s/km slower than whatever it would have been
       if (s.eased && p) { p += 5; why = (why ? why + ' ' : '') + 'Eased for today: fewer reps and 5 s/km slower.'; }

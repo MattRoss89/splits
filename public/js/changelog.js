@@ -1,5 +1,10 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.7', date: '2026-12-18', items: [
+    'Current fitness: Splits looks through your last 16 weeks for races, time trials, parkruns and your fastest 3, 5, 10 km and half inside other runs, and turns the best into a fitness score with predicted times. See it in Progress, with how you’re tracking against each race goal.',
+    'When a new result shows you’re fitter (or slower), Today offers to update your interval and tempo paces. Race-pace sessions and easy runs stay as they are, and you can go back to the plan’s paces any time.',
+    'Fixed: the time-trial explainer said results reset your paces automatically. They now do, once you tap Update paces.',
+  ] },
   { version: '1.6', date: '2026-12-17', items: [
     '“Why this session?” on Today and in the session editor: what the workout trains, why it’s in the plan now, and how to get it right.',
   ] },
