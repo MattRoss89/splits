@@ -182,14 +182,15 @@ async function updateFitness() {
   const raceIds = new Set(ss.filter(s => s.check && ['tt', 'race'].includes(s.check.type)).flatMap(s => actsFor(s).map(a => a.id)));
   const cands = runs.filter(a => raceIds.has(a.id) || isCandidate(a, quickest)).sort((a, b) => (a.paceSecPerKm || 999) - (b.paceSecPerKm || 999)).slice(0, 15);
   const efforts = [];
-  for (const a of runs) if (a.durationSec) efforts.push({ date: a.date, m: a.distanceKm * 1000, sec: a.durationSec, label: `${a.name || 'Run'}: ${a.distanceKm} km in ${fmtTime(a.durationSec)}`, actId: a.id });
+  for (const a of cands) if (a.durationSec) efforts.push({ date: a.date, m: a.distanceKm * 1000, sec: a.durationSec, label: `${a.name || 'Run'}: ${a.distanceKm} km in ${fmtTime(a.durationSec)}`, actId: a.id });
   for (const a of cands) {
     try {
       const e = await S.ic.efforts(a.id, EFFORT_DISTANCES, bestSegment);
       for (const [m, sec] of Object.entries(e)) if (+m < a.distanceKm * 1000 - 200) efforts.push({ date: a.date, m: +m, sec, label: `best ${+m >= 21000 ? 'half marathon' : +m / 1000 + ' km'} inside ${a.name || 'a run'}: ${fmtTime(sec)}`, actId: a.id });
     } catch (e) { if (e.status === 429) break; }
   }
-  S.fitness = fitnessEstimate(efforts, todayYmd());
+  const ignore = new Set(((D().prog.fitness || {}).ignore) || []);
+  S.fitness = fitnessEstimate(efforts.filter(e => !ignore.has(e.actId)), todayYmd());
   render();
 }
 // The fitness the current training paces are based on
@@ -219,7 +220,7 @@ function applyFitness() {
   const est = S.fitness, base = baseVdot(); if (!est || !base) return;
   const f = D().prog.fitness || {};
   const factor = Math.min(1.15, Math.max(0.85, (f.factor || 1) * paceFactor(base, est.vdot)));
-  S.store.save({ prog: { ...D().prog, fitness: { vdot: est.vdot, factor: +factor.toFixed(4), from: todayYmd(), actId: est.effort.actId || null, label: est.effort.label, date: est.effort.date } } });
+  S.store.save({ prog: { ...D().prog, fitness: { vdot: est.vdot, factor: +factor.toFixed(4), from: todayYmd(), actId: est.effort.actId || null, label: est.effort.label, date: est.effort.date, ignore: f.ignore || [] } } });
   render(); syncWatchSoon(); toast('Paces updated. Your watch workouts follow.');
 }
 function fitnessCard() {
@@ -230,18 +231,19 @@ function fitnessCard() {
   const dists = [[5, '5 km'], [10, '10 km'], [21.0975, 'Half marathon'], [30, '30 km'], [42.195, 'Marathon']];
   return `<section class="card"><h3>Current fitness</h3>
     <div class="bigstats"><div><b>${fmtVdot(v)}</b><span>fitness score</span></div><div><b>${fmtTime(predict(v, 5000))}</b><span>5 km</span></div><div><b>${fmtTime(predict(v, 10000))}</b><span>10 km</span></div><div><b>${fmtTime(predict(v, 21097))}</b><span>half</span></div></div>
-    <p class="muted">${est ? `From your ${esc(est.effort.label)}, ${fmtDay(est.effort.date, { day: 'numeric', month: 'short' })}.` : 'From the race time in your profile. Sync to update it from your runs.'} The score is a VDOT-style estimate: results older than six weeks count for a little less.</p>
-    ${races.length ? `<dl class="stats">${races.map(r => {
-      if (r.distanceKm > 42.3) return `<div class="row"><dt>${esc(r.name)}</dt><dd>–<small>ultra: too far to predict reliably from shorter races</small></dd></div>`;
+    <p class="muted">${est ? `From your ${esc(est.effort.label)}, ${fmtDay(est.effort.date, { day: 'numeric', month: 'short' })}.` : (f && f.vdot && f.label ? `From your ${esc(f.label)}, the result your paces were last updated from.` : 'From the race time in your profile. Sync to update it from your runs.')} The score is a VDOT-style estimate: results older than six weeks count for a little less.</p>
+    ${races.length ? `<div class="preds">${races.map(r => {
+      if (r.distanceKm > 42.3) return `<div class="pred"><div class="top"><span>${esc(r.name)}</span><b>–</b></div><small>Ultra: too far to predict reliably from shorter races.</small></div>`;
       let pt = predict(v, r.distanceKm * 1000), how = '';
       // a course file slows the prediction by its hills; the hilly box alone just says so
-      if (r.course && r.course.perKm && r.course.perKm.length) { const n = r.course.perKm.length; pt = Math.round(pt * r.course.perKm.reduce((x, k, i) => x + gradeFactor(k.up, k.down, Math.min(1, r.distanceKm - i)) * Math.min(1, r.distanceKm - i), 0) / r.distanceKm); how = ' · allows for the hills'; }
-      else if (r.hilly) how = ' · flat-course estimate, hills will add time';
-      if (r.distanceKm > 25) how += ' · needs the long runs to match';
+      if (r.course && r.course.perKm && r.course.perKm.length) { const n = r.course.perKm.length; pt = Math.round(pt * r.course.perKm.reduce((x, k, i) => x + gradeFactor(k.up, k.down, Math.min(1, r.distanceKm - i)) * Math.min(1, r.distanceKm - i), 0) / r.distanceKm); how = '. Allows for the hills'; }
+      else if (r.hilly) how = '. Flat-course estimate: hills will add time';
+      if (r.distanceKm > 25) how += '. Assumes your long runs match';
       const g = parseTime(r.goal), diff = g ? pt - g : null;
-      return `<div class="row"><dt>${esc(r.name)}</dt><dd>${fmtTime(pt)}<small>${g ? `goal ${esc(r.goal)} · ${Math.abs(diff) < 60 ? 'on track' : diff > 0 ? fmtTime(diff) + ' to find' : fmtTime(-diff) + ' ahead'}` : ''}${how}</small></dd></div>`; }).join('')}</dl>` : ''}
+      return `<div class="pred"><div class="top"><span>${esc(r.name)}</span><b>${fmtTime(pt)}</b></div><small>${g ? `Goal ${esc(r.goal)}: ${Math.abs(diff) < 60 ? 'on track' : diff > 0 ? fmtTime(diff) + ' to find' : fmtTime(-diff) + ' ahead'}` : 'Predicted'}${how}.</small></div>`; }).join('')}</div>` : ''}
     ${f && f.factor && f.factor !== 1 ? `<p class="note">Interval and tempo paces are ${Math.abs(Math.round((1 - f.factor) * 1000) / 10)}% ${f.factor < 1 ? 'faster' : 'slower'} than the plan since ${fmtDay(f.from, { day: 'numeric', month: 'short' })}. <button class="btn link small" data-act="fit-reset">Back to the plan’s paces</button></p>` : ''}
-    ${est && est.all.length > 1 ? `<details class="help"><summary>Best recent efforts</summary><ul>${est.all.map(e => `<li>${fmtDay(e.date, { day: 'numeric', month: 'short' })}: ${esc(e.label)} → ${e.vdot}</li>`).join('')}</ul></details>` : ''}
+    ${est && est.all.length > 1 ? `<details class="help"><summary>Best recent efforts</summary><ul>${est.all.map(e => `<li>${fmtDay(e.date, { day: 'numeric', month: 'short' })}: ${esc(e.label)} → ${e.vdot} <button class="btn link small" data-act="fit-ignore" data-id="${esc(e.actId)}">Leave out</button></li>`).join('')}</ul><p class="note">Leave out a run that doesn’t reflect your fitness, like a race in the heat or while ill.</p></details>` : ''}
+    ${(D().prog.fitness || {}).ignore && D().prog.fitness.ignore.length ? `<p class="note">${D().prog.fitness.ignore.length} run${D().prog.fitness.ignore.length > 1 ? 's' : ''} left out. <button class="btn link small" data-act="fit-unignore">Put back</button></p>` : ''}
   </section>`;
 }
 
@@ -1363,8 +1365,13 @@ document.addEventListener('click', async e => {
     case 'timeoff': openTimeOff(); break;
     case 'pacing': openPacing(+b.dataset.i); break;
     case 'fit-apply': applyFitness(); break;
+    case 'fit-ignore': case 'fit-unignore': {
+      const f = D().prog.fitness || {}, ig = new Set(f.ignore || []);
+      if (b.dataset.act === 'fit-ignore') ig.add(b.dataset.id); else ig.clear();
+      S.store.save({ prog: { ...D().prog, fitness: { ...f, ignore: [...ig] } } }); updateFitness(); break;
+    }
     case 'fit-dismiss': S.store.save({ prog: { ...D().prog, fitness: { ...(D().prog.fitness || {}), dismissed: S.fitness && S.fitness.effort.actId } } }); render(); break;
-    case 'fit-reset': S.store.save({ prog: { ...D().prog, fitness: { dismissed: S.fitness ? S.fitness.effort.actId : null } } }); render(); syncWatchSoon(); toast('Back to the plan’s paces.'); break;
+    case 'fit-reset': S.store.save({ prog: { ...D().prog, fitness: { dismissed: S.fitness ? S.fitness.effort.actId : null, ignore: (D().prog.fitness || {}).ignore || [] } } }); render(); syncWatchSoon(); toast('Back to the plan’s paces.'); break;
     case 'fuel': openFuel(id); break;
     case 'lifts': openLifts(id); break;
     case 'week-seen': try { localStorage.setItem('splits.weekSeen', b.dataset.week); } catch (e) {} render(); break;
