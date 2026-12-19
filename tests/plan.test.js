@@ -218,3 +218,29 @@ test('learning a runner’s week from an uploaded plan', () => {
   assert.equal(l.longDay, 'Sun'); assert.equal(l.longRunKm, 22);
   assert.equal(unplannedRaces(plan, '2027-03-01').length, 1);
 });
+
+import { planFromCSV as fromCSV, normDate, normPaceCell, csvDelimiter } from '../public/js/plan.js';
+test('Excel-style CSV: semicolons, local dates, clock-time paces, own column names', () => {
+  const csv = '\ufeffDate;Session;Type;Notes;Check;Reps;Distance (m);Pace\r\n17/01/2027;Bay to Bay, 30 km;Race;;;;;\r\n12/01/2027;6 × 800 m;Running;Track, Bellville;reps;6;800;04:05:00\r\n13/01/2027;Strength A;Weights;;;;;\r\n;;;;;;;\r\n';
+  assert.equal(csvDelimiter(csv), ';');
+  const { raw } = fromCSV(csv, 'Test');
+  const ss = raw.weeks.flatMap(w => w.sessions);
+  assert.equal(ss.length, 3);
+  assert.equal(ss[0].date, '2027-01-17'); assert.equal(ss[0].title, 'Bay to Bay, 30 km'); assert.equal(ss[0].kind, 'race');
+  assert.equal(ss[1].check.pace, '4:05'); assert.equal(ss[1].details, 'Track, Bellville');
+  const n = normalisePlan(raw);
+  assert.ok(n.plan, (n.errors || []).join(' '));
+  assert.equal(allSessions(n.plan).find(s => s.title === 'Strength A').kind, 'strength');
+});
+test('date and pace cells', () => {
+  assert.equal(normDate('2027/1/5'), '2027-01-05');
+  assert.equal(normDate('05/01/2027'), '2027-01-05');
+  assert.equal(normDate('01/17/2027', 'mdy'), '2027-01-17');
+  assert.equal(normDate('17-Jan-27'), '2027-01-17');
+  assert.equal(normDate('Sunday, 17 January 2027'), '2027-01-17');
+  assert.equal(normDate('Jan 17, 2027'), '2027-01-17');
+  assert.equal(normDate('46404'), '2027-01-17');
+  assert.equal(normDate('2027-01-17 00:00:00'), '2027-01-17');
+  assert.equal(normPaceCell('4:05:00 AM'), '4:05'); assert.equal(normPaceCell('0:04:05'), '4:05'); assert.equal(normPaceCell('4:05'), '4:05');
+  assert.equal(csvDelimiter('a\tb\tc'), '\t'); assert.equal(csvDelimiter('a,b;c,d'), ',');
+});

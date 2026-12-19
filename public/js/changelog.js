@@ -1,5 +1,8 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.9', date: '2026-12-19', items: [
+    'Upload plans saved from Excel as CSV: semicolon or tab separators, Excel date formats, paces Excel turned into times, and your own column names (Session, Workout, Type, Notes) all work.',
+  ] },
   { version: '1.8', date: '2026-12-19', items: [
     'Pick your week first: when you build a plan, tick the days you can run and the days you go to the gym. Your long run goes on the day you choose, intervals and tempo go as far from it and from each other as your days allow, and easy runs fill the rest.',
     'Build on from an uploaded plan: add a race after your plan ends and Splits offers to build the weeks up to it, using your plan’s run and gym days, long runs and your current fitness. Your plan stays as it is.',

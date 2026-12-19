@@ -14,7 +14,7 @@ import { DAYS, ymd, parseYmd, addDays, dayIndex, mondayOf, daysBetween, todayYmd
 
 const KINDS = ['run', 'strength', 'hybrid', 'rest', 'race'];
 const CHECKS = ['easy', 'long', 'reps', 'tempo', 'tt', 'race', 'prog'];
-const KIND_ALIASES = { r: 'run', s: 'strength', x: 'hybrid', gym: 'hybrid', cross: 'hybrid', off: 'rest' };
+const KIND_ALIASES = { r: 'run', s: 'strength', x: 'hybrid', gym: 'hybrid', cross: 'hybrid', off: 'rest', running: 'run', easy: 'run', long: 'run', intervals: 'run', tempo: 'run', weights: 'strength', lifting: 'strength', kettlebell: 'strength', 'strength training': 'strength', hyrox: 'hybrid', crossfit: 'hybrid', 'rest day': 'rest', 'race day': 'race' };
 
 function normDay(d) {
   if (d == null || d === '') return null;
@@ -177,7 +177,14 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
 }
 
 // ---------- CSV ----------
-export function parseCSV(text) {
+// The separator a spreadsheet used: comma, semicolon (Excel where the decimal mark is a comma) or tab
+export function csvDelimiter(text) {
+  const line = text.split(/\r?\n/).find(l => l.trim()) || '';
+  let q = false; const n = { ',': 0, ';': 0, '\t': 0 };
+  for (const c of line) { if (c === '"') q = !q; else if (!q && c in n) n[c]++; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0][1] ? Object.entries(n).sort((a, b) => b[1] - a[1])[0][0] : ',';
+}
+export function parseCSV(text, delim = csvDelimiter(text)) {
   const rows = []; let row = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -186,7 +193,7 @@ export function parseCSV(text) {
       else if (c === '"') q = false;
       else cell += c;
     } else if (c === '"') q = true;
-    else if (c === ',' || c === ';' && !text.slice(0, 200).includes(',')) { row.push(cell); cell = ''; }
+    else if (c === delim) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(cell); cell = '';
@@ -201,20 +208,51 @@ export function parseCSV(text) {
 
 // CSV columns (header row required, any order):
 // week, day, date, kind, title, details, check, reps, distance_m, pace, minutes, blocks, rest, phase, focus
+// Column names people use in their own sheets
+const HEAD_ALIASES = { wk: 'week', week_no: 'week', week_number: 'week', weekday: 'day', day_of_week: 'day', session: 'title', workout: 'title', training: 'title', activity: 'kind', type: 'kind', session_type: 'kind', notes: 'details', note: 'details', description: 'details', comments: 'details', distance: 'distance_m', 'distance_(m)': 'distance_m', 'pace_(min/km)': 'pace', target_pace: 'pace', duration: 'minutes', 'duration_(min)': 'minutes', mins: 'minutes', sets: 'reps' };
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const pad = n => String(n).padStart(2, '0');
+// Dates as Excel writes them: 2027-01-17, 2027/01/17, 17/01/2027 (or 01/17/2027), 17-Jan-27, 17 January 2027, serial 46404
+export function normDate(v, order = 'dmy') {
+  let t = String(v || '').trim().replace(/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+/i, '').replace(/[ T]\d{1,2}:\d\d(:\d\d)?(\s?[ap]m)?$/i, '');
+  if (!t) return '';
+  let m;
+  if ((m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(t))) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  if ((m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/.exec(t))) {
+    const y = m[3].length === 2 ? '20' + m[3] : m[3];
+    const [d, mo] = order === 'mdy' ? [m[2], m[1]] : [m[1], m[2]];
+    return `${y}-${pad(mo)}-${pad(d)}`;
+  }
+  if ((m = /^(\d{1,2})[-\s]([a-z]{3})[a-z]*\.?[-\s,]+(\d{2,4})$/i.exec(t)) && MONTHS.includes(m[2].toLowerCase())) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${pad(MONTHS.indexOf(m[2].toLowerCase()) + 1)}-${pad(m[1])}`;
+  if ((m = /^([a-z]{3})[a-z]*\.?\s(\d{1,2}),?\s(\d{4})$/i.exec(t)) && MONTHS.includes(m[1].toLowerCase())) return `${m[3]}-${pad(MONTHS.indexOf(m[1].toLowerCase()) + 1)}-${pad(m[2])}`;
+  if (/^\d{5}$/.test(t)) { const d = new Date(Date.UTC(1899, 11, 30) + +t * 864e5); return d.toISOString().slice(0, 10); }
+  return t;
+}
+// Paces Excel turned into clock times: 04:05:00, 4:05:00 AM, 0:04:05 → 4:05
+export function normPaceCell(v) {
+  const t = String(v || '').trim(); let m;
+  if ((m = /^0?0:(\d{1,2}):(\d\d)$/.exec(t))) return `${+m[1]}:${m[2]}`;
+  if ((m = /^(\d{1,2}):(\d\d):00(\s?[ap]m)?$/i.exec(t)) && +m[1] <= 15) return `${+m[1]}:${m[2]}`;
+  return t;
+}
 export function planFromCSV(text, name) {
   const rows = parseCSV(text.replace(/^﻿/, ''));
   if (rows.length < 2) return { raw: null, errors: ['The CSV needs a header row and at least one session.'] };
-  const head = rows[0].map(h => h.trim().toLowerCase().replace(/\s+/g, '_'));
+  const head = rows[0].map(h => { const k = h.trim().toLowerCase().replace(/\s+/g, '_'); return HEAD_ALIASES[k] || k; });
   const col = k => head.indexOf(k);
   if (col('title') < 0 && col('name') < 0) return { raw: null, errors: ['The CSV needs a "title" column.'] };
   if (col('day') < 0 && col('date') < 0) return { raw: null, errors: ['The CSV needs a "day" (with "week") or "date" column.'] };
   const get = (r, k) => { const i = col(k); return i < 0 ? '' : String(r[i] ?? '').trim(); };
+  // day-first (17/01/2027) unless a date only makes sense month-first (01/17/2027)
+  const order = rows.slice(1).some(r => { const m = /^(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}/.exec(get(r, 'date')); return m && +m[2] > 12; }) ? 'mdy' : 'dmy';
   const weeks = new Map();
   rows.slice(1).forEach(r => {
-    const week = +get(r, 'week') || 0;
-    const s = { day: get(r, 'day'), date: get(r, 'date') || undefined, kind: get(r, 'kind') || 'run', title: get(r, 'title') || get(r, 'name'), details: get(r, 'details') };
+    if (!(get(r, 'title') || get(r, 'name'))) return;
+    const week = +String(get(r, 'week')).replace(/\D/g, '') || 0;
+    const kind = get(r, 'kind').toLowerCase();
+    const s = { day: get(r, 'day'), date: normDate(get(r, 'date'), order) || undefined, kind: kind || 'run', title: get(r, 'title') || get(r, 'name'), details: get(r, 'details') };
     const ct = get(r, 'check').toLowerCase();
-    if (ct) s.check = { type: ct, n: get(r, 'reps'), dist: get(r, 'distance_m'), sec: get(r, 'seconds'), pace: get(r, 'pace'), min: get(r, 'minutes'), blocks: get(r, 'blocks'), rest: get(r, 'rest') || undefined };
+    if (ct) s.check = { type: ct, n: get(r, 'reps'), dist: get(r, 'distance_m'), sec: get(r, 'seconds'), pace: normPaceCell(get(r, 'pace')), min: get(r, 'minutes'), blocks: get(r, 'blocks'), rest: get(r, 'rest') || undefined };
     if (!weeks.has(week)) weeks.set(week, { n: week || undefined, phase: '', focus: '', sessions: [] });
     const w = weeks.get(week);
     if (get(r, 'phase')) w.phase = get(r, 'phase');
