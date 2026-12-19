@@ -57,3 +57,17 @@ test('a typed Body Battery is used when intervals.icu has none', () => {
   assert.equal(readiness([], '2027-01-29', { checkin: { bb: 25 } }).pts, 2);
   assert.equal(readiness([], '2027-01-29', { checkin: { bb: 70 } }).level, 0);
 });
+
+test('time trial is checked against a target pace', async () => {
+  const { runChecks } = await import('../public/js/checks.js');
+  const ss = [{ id: 't', date: '2026-12-19', kind: 'run', title: 'Parkrun time trial', check: { type: 'tt', dist: 5000 } }];
+  const tt = () => ({ m: 5000, sec: 1150, from: 'x' }); // 3:50 /km
+  const mk = (sec, dist = 5.0) => runChecks(ss, { acts: [{ id: 'a', date: '2026-12-19', type: 'Run', distanceKm: dist, durationSec: sec, paceSecPerKm: Math.round(sec / dist) }], laps: { a: [] }, timeTarget: tt }, '2026-12-19');
+  const r1 = mk(1130); assert.equal(r1.targets.t.pace, 230); assert.equal(r1.results.t.status, 'hit'); assert.match(r1.results.t.line, /target 3:50/);
+  assert.equal(mk(1170).results.t.status, 'close');
+  assert.equal(mk(1230).results.t.status, 'miss');
+  // warm-up in the same activity: the fastest laps covering 5 km count
+  const laps = [{ distanceM: 2000, durationSec: 700 }, ...Array.from({ length: 5 }, () => ({ distanceM: 1000, durationSec: 228, paceSecPerKm: 228 })), { distanceM: 1500, durationSec: 560 }];
+  const r = runChecks(ss, { acts: [{ id: 'a', date: '2026-12-19', type: 'Run', distanceKm: 8.5, durationSec: 2400, paceSecPerKm: 282 }], laps: { a: laps }, timeTarget: tt }, '2026-12-19');
+  assert.equal(r.results.t.status, 'hit'); assert.match(r.results.t.line, /5.00 km in 19:00/);
+});

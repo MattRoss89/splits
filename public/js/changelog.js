@@ -1,5 +1,9 @@
 // What's new, newest first. Add an entry with every release that users would notice.
 export const CHANGES = [
+  { version: '1.10', date: '2026-12-19', items: [
+    'Time trials now have a target pace: what your current fitness predicts for the distance. The check marks them on target, close or off, using the fastest laps that cover the distance if your warm-up is in the same activity. Your watch shows the target pace too.',
+    'Races with a goal time are checked against it in the same way.',
+  ] },
   { version: '1.9', date: '2026-12-19', items: [
     'Upload plans saved from Excel as CSV: semicolon or tab separators, Excel date formats, paces Excel turned into times, and your own column names (Session, Workout, Type, Notes) all work.',
     'Coach-style week grids work too: a row per week and a column per day (Week | Monday | … | Sunday), even with a title row above. Sheets without a “title” column use the column with the session text.',

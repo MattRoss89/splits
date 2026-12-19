@@ -147,7 +147,7 @@ const OFF_LABEL = { sick: 'sick', injured: 'injured', away: 'away', replaced: 'r
 function computed() {
   const ss = sessions();
   const f = D().prog.fitness;
-  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor, paceAdj: f && f.factor && f.factor !== 1 ? { factor: f.factor, from: f.from, follows: followsFitness } : null });
+  const c = runChecks(ss, { acts: S.acts, laps: S.laps, cap: cap(), capFor, timeTarget, paceAdj: f && f.factor && f.factor !== 1 ? { factor: f.factor, from: f.from, follows: followsFitness } : null });
   return { ss, ...c };
 }
 
@@ -192,6 +192,17 @@ async function updateFitness() {
   const ignore = new Set(((D().prog.fitness || {}).ignore) || []);
   S.fitness = fitnessEstimate(efforts.filter(e => !ignore.has(e.actId)), todayYmd());
   render();
+}
+// Target time for a time trial (from the fitness your paces are based on) or a race (its goal)
+function timeTarget(s) {
+  const c = s.check || {};
+  if (c.type === 'race') {
+    const r = (D().plan.races || []).find(x => x.sid === s.id || x.date === s.date);
+    const sec = r && parseTime(r.goal);
+    return r && r.distanceKm && sec ? { m: r.distanceKm * 1000, sec, from: `Your goal for ${r.name}.` } : null;
+  }
+  const v = baseVdot(), m = +c.dist || 5000;
+  return v ? { m, sec: predict(v, m), from: `What your fitness score of ${v.toFixed(1)} predicts for ${m >= 1000 ? m / 1000 + ' km' : m + ' m'}.` } : null;
 }
 // The fitness the current training paces are based on
 function baseVdot() {
