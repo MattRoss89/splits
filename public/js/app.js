@@ -1,5 +1,5 @@
 import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
-import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg, WEEK, learnFromPlan, unplannedRaces, planEnd } from './plan.js';
+import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg, WEEK, learnFromPlan, unplannedRaces, planEnd, isRestTitle } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
@@ -66,7 +66,7 @@ async function startUser(u, local = false) {
 }
 
 // Bring older saved plans up to date when the app opens. Bump PLAN_VERSION with each upgrade below.
-const PLAN_VERSION = 2;
+const PLAN_VERSION = 3;
 function migrate() {
   const plan = D().plan;
   if (!plan || (plan.version || 1) >= PLAN_VERSION) return;
@@ -74,9 +74,13 @@ function migrate() {
   let added = 0;
   // v2: every run has a check; work out any missing ones from the description
   for (const w of p.weeks) for (const x of w.sessions) if (x.kind === 'run' && !x.check) { const c = inferCheck(x.title); if (c) { x.check = c; added++; } }
+  // v3: sessions that say rest are rest days (uploaded plans could mark "Rest" as a run)
+  let rested = 0;
+  for (const w of p.weeks) for (const x of w.sessions) if (x.kind !== 'rest' && x.kind !== 'race' && isRestTitle(x.title)) { x.kind = 'rest'; x.check = null; rested++; }
   p.version = PLAN_VERSION;
   S.store.save({ plan: p });
   if (added) setTimeout(() => toast(`Plan updated: ${added} run${added > 1 ? 's' : ''} now ${added > 1 ? 'have' : 'has'} a check.`), 800);
+  if (rested) setTimeout(() => toast(`Plan updated: ${rested} rest day${rested > 1 ? 's are' : ' is'} now marked as rest.`), 900);
 }
 
 window.addEventListener('hashchange', () => { S.view = location.hash.replace('#/', '') || 'today'; S.planScrolled = false; window.scrollTo(0, 0); if (!S.ob) render(); });

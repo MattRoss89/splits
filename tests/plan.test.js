@@ -275,3 +275,12 @@ test('several activities in one cell', () => {
   assert.deepEqual(ss.map(s => [s.day, s.kind, s.title]), [['Mon', 'run', 'Easy 40 min'], ['Mon', 'strength', 'Gym: Strength A'], ['Tue', 'rest', 'Rest'], ['Sun', 'run', 'Long run 16 km']]);
   assert.ok(normalisePlan(fromCSV(csv, 'B').raw, { start: '2027-01-04' }).plan);
 });
+
+import { isRestTitle } from '../public/js/plan.js';
+test('rest days from uploads are rest, not runs', () => {
+  for (const t of ['Rest', 'rest day', 'Day off', 'Rest day (stretch and foam roll)', 'Recovery day', 'OFF']) assert.ok(isRestTitle(t), t);
+  for (const t of ['Rest or easy 30 min jog', 'Easy 40 min', '6 × 800 m, 90 s rest', 'Restful long run 16 km']) assert.ok(!isRestTitle(t), t);
+  const { raw } = fromCSV('Date,Session\n2027-01-04,Rest\n2027-01-05,Easy 40 min\n2027-01-06,Day off\n', 'R');
+  const n = normalisePlan(raw);
+  assert.deepEqual(allSessions(n.plan).map(s => s.kind), ['rest', 'run', 'rest']);
+});

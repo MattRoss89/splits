@@ -3,6 +3,7 @@ export const CHANGES = [
   { version: '1.10', date: '2026-12-19', items: [
     'Time trials now have a target pace: what your current fitness predicts for the distance. The check marks them on target, close or off, using the fastest laps that cover the distance if your warm-up is in the same activity. Your watch shows the target pace too.',
     'Races with a goal time are checked against it in the same way.',
+    'Fixed: rest days in uploaded plans (“Rest”, “Day off”, “Recovery day”) showed as runs with a tick box. They’re rest days now, including in plans you already uploaded.',
   ] },
   { version: '1.9', date: '2026-12-19', items: [
     'Upload plans saved from Excel as CSV: semicolon or tab separators, Excel date formats, paces Excel turned into times, and your own column names (Session, Workout, Type, Notes) all work.',

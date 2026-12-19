@@ -16,6 +16,9 @@ const KINDS = ['run', 'strength', 'hybrid', 'rest', 'race'];
 const CHECKS = ['easy', 'long', 'reps', 'tempo', 'tt', 'race', 'prog'];
 const KIND_ALIASES = { r: 'run', s: 'strength', x: 'hybrid', gym: 'hybrid', cross: 'hybrid', off: 'rest', running: 'run', easy: 'run', long: 'run', intervals: 'run', tempo: 'run', weights: 'strength', lifting: 'strength', kettlebell: 'strength', 'strength training': 'strength', hyrox: 'hybrid', crossfit: 'hybrid', 'rest day': 'rest', 'race day': 'race' };
 
+// "Rest", "Day off", "Rest day (stretch)", "Recovery day" — but not "Rest or easy 30 min"
+export const isRestTitle = t => /^\s*(rest|off|day off|complete rest|full rest|rest day|recovery day|no training)\b/i.test(String(t || '')) && !/\d+\s*(min|km|m\b|x|×)|\b(jog|run)\b/i.test(String(t || ''));
+
 function normDay(d) {
   if (d == null || d === '') return null;
   const s = String(d).trim().slice(0, 3).toLowerCase();
@@ -140,6 +143,7 @@ export function normalisePlan(raw, { start: startOverride, source = 'uploaded' }
       kind = KIND_ALIASES[kind] || kind;
       if (!KINDS.includes(kind)) { warnings.push(`${where}: kind "${s.kind}" treated as run`); kind = 'run'; }
       const title = String(s.title || s.name || s.text || '').trim() || (kind === 'rest' ? 'Rest' : 'Session');
+      if (kind !== 'rest' && kind !== 'race' && !s.check && isRestTitle(title)) kind = 'rest';
       let check = normCheck(s.check, errors, where);
       if (!check && kind === 'race') check = { type: 'race', dist: null };
       // every run gets a check: work it out from the description when the plan doesn't give one
