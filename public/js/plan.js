@@ -249,7 +249,7 @@ export function exportPlan(plan) {
 }
 
 // ---------- generator ----------
-// profile: { restHR, maxHR, best: { km, time }, runsPerWeek, strengthDays, longDay, longRunKm }
+// profile: { restHR, maxHR, best: { km, time }, runDays, gymDays, longDay, longRunKm } (older profiles: runsPerWeek, strengthDays)
 // input:   { races: [{ name, km, date, time?, priority: 'A' | 'B' }] }  (or one race: { name, km, date, time })
 //   The plan builds to the last race. Earlier races get a short taper and recovery days:
 //   'A' races (main) a fuller one, 'B' races (tune-ups) a lighter one. km 0 = an event with no distance (e.g. Hyrox).
@@ -270,6 +270,27 @@ function rolesFor(runs, longDay) {
     6: sun ? { int: 'Tue', tempo: 'Sat', long: 'Sun', easy: ['Mon', 'Wed', 'Thu'] } : { int: 'Tue', tempo: 'Thu', long: 'Sat', easy: ['Mon', 'Wed', 'Sun'] },
   };
   return r[clamp(runs | 0, 3, 6)];
+}
+
+export const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// Roles from the days the runner picked: long run on their long-run day, then intervals and tempo
+// as far from it and from each other as the week allows, and easy runs on the rest.
+export function rolesFromDays(runDays, longDay) {
+  let days = WEEK.filter(d => runDays.includes(d));
+  const long = days.includes(longDay) ? longDay : days.includes('Sun') ? 'Sun' : days[days.length - 1];
+  const idx = d => WEEK.indexOf(d), gap = (a, b) => { const x = Math.abs(idx(a) - idx(b)); return Math.min(x, 7 - x); };
+  const rest = days.filter(d => d !== long);
+  if (rest.length < 2) return { int: rest[0] || null, tempo: null, long, easy: [] };
+  let best = null;
+  for (const i of rest) for (const t of rest) {
+    if (i === t) continue;
+    const g = Math.min(gap(i, long), gap(t, long), gap(i, t));
+    // prefer: hard days apart, not the day before the long run, intervals early in the week, tempo mid-week
+    const dayBefore = d => (idx(long) - idx(d) + 7) % 7 === 1;
+    const score = g * 10 - (dayBefore(i) ? 6 : 0) - (dayBefore(t) ? 6 : 0) - Math.abs(idx(i) - 1) - Math.abs(idx(t) - 3) * 0.5;
+    if (!best || score > best.score) best = { i, t, score };
+  }
+  return { int: best.i, tempo: best.t, long, easy: rest.filter(d => d !== best.i && d !== best.t) };
 }
 
 const STRENGTH = {
@@ -333,8 +354,10 @@ export function generatePlan(profile, input, today = todayYmd()) {
   const racePace = Math.min(racePaceFor(final) || racePaceFor(target), mPace);
   const cap = profile.easyCap || null;
 
-  const roles = rolesFor(profile.runsPerWeek || 4, profile.longDay || 'Sun');
-  const strengthDays = (profile.strengthDays | 0) >= 2 ? ['Mon', 'Wed'] : (profile.strengthDays | 0) === 1 ? ['Wed'] : [];
+  const picked = Array.isArray(profile.runDays) && profile.runDays.length >= 3;
+  const roles = picked ? rolesFromDays(profile.runDays, profile.longDay || 'Sun') : rolesFor(profile.runsPerWeek || 4, profile.longDay || 'Sun');
+  const strengthDays = Array.isArray(profile.gymDays) ? WEEK.filter(d => profile.gymDays.includes(d))
+    : (profile.strengthDays | 0) >= 2 ? ['Mon', 'Wed'] : (profile.strengthDays | 0) === 1 ? ['Wed'] : [];
   const taperWeeks = finalKm >= 21 ? 2 : 1; // includes race week
   const buildWeeks = nWeeks - taperWeeks;
   const baseEnd = Math.max(1, Math.round(buildWeeks * 0.35));
@@ -402,7 +425,7 @@ export function generatePlan(profile, input, today = todayYmd()) {
     strengthDays.forEach((d, i) => {
       if (raceWeek && i > 0) return;
       const sets = raceWeek || taper ? '2 easy sets' : deload ? '2 sets' : n <= baseEnd ? '3 sets' : '3–4 sets';
-      add(d, 'strength', `${i === 0 ? STRENGTH.A : STRENGTH.B} · ${sets}`, null, 'Stop 2–3 reps short of failure. No heavy legs in the two days before a key run.');
+      add(d, 'strength', `${i % 2 === 0 ? STRENGTH.A : STRENGTH.B} · ${sets}`, null, 'Stop 2–3 reps short of failure. No heavy legs in the two days before a key run.');
     });
 
     const fp = racePaceFor(final);

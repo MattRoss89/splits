@@ -177,3 +177,21 @@ test('a session can set its own warm-up and cool-down for the watch', async () =
   const r = workoutFor(ss.find(s => s.check.type === 'reps'), { [ss[0].id]: { pace: 230 } }, { cap: 150, maxHR: 199 }).description;
   assert.match(r, /^Warmup\n- 15m /); assert.match(r, /Cooldown\n- 10m /);
 });
+
+import { rolesFromDays } from '../public/js/plan.js';
+test('roles from picked days keep hard days apart', () => {
+  const r = rolesFromDays(['Tue', 'Thu', 'Sat', 'Sun'], 'Sun');
+  assert.equal(r.long, 'Sun'); assert.equal(r.int, 'Tue'); assert.equal(r.tempo, 'Thu'); assert.deepEqual(r.easy, ['Sat']);
+  const w = rolesFromDays(['Mon', 'Wed', 'Fri', 'Sat'], 'Sat');
+  assert.equal(w.long, 'Sat'); assert.ok(w.int !== 'Fri' && w.tempo !== 'Fri', JSON.stringify(w));
+  const three = rolesFromDays(['Mon', 'Wed', 'Sat'], 'Sat');
+  assert.deepEqual([three.int, three.tempo, three.long], ['Mon', 'Wed', 'Sat']);
+});
+test('generated plan uses the picked run and gym days', () => {
+  const profile = { restHR: 50, maxHR: 195, best: { km: 10, time: 2400 }, runDays: ['Mon', 'Wed', 'Fri', 'Sat'], gymDays: ['Tue', 'Thu', 'Sun'], longDay: 'Sat', longRunKm: 12 };
+  const { plan } = generatePlan(profile, { races: [{ name: 'Half', km: 21.1, date: '2027-04-04', time: '1:30:00' }] }, '2026-12-19');
+  const wk = plan.weeks[2].sessions, dayOf = s => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(s.date + 'T12:00').getDay()];
+  assert.deepEqual([...new Set(wk.filter(s => s.kind === 'run').map(dayOf))].sort(), ['Fri', 'Mon', 'Sat', 'Wed']);
+  assert.deepEqual([...new Set(wk.filter(s => s.kind === 'strength').map(dayOf))].sort(), ['Sun', 'Thu', 'Tue']);
+  assert.equal(dayOf(wk.find(s => s.check && s.check.type === 'long')), 'Sat');
+});

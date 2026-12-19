@@ -1,5 +1,5 @@
 import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
-import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg } from './plan.js';
+import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg, WEEK } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
@@ -305,7 +305,7 @@ function startOnboarding(step) {
   const p = D().profile || {};
   S.ob = {
     step,
-    profile: { name: p.name || S.user.name || '', sex: p.sex || '', ...cycleForm(), age: p.age || '', restHR: p.restHR || '', maxHR: p.maxHR || '', bestKm: (p.best && p.best.km) || 10, bestTime: p.best ? fmtTime(p.best.time) : '', runsPerWeek: p.runsPerWeek || 4, strengthDays: p.strengthDays ?? 2, longDay: p.longDay || 'Sun', longRunKm: p.longRunKm || 10 },
+    profile: { name: p.name || S.user.name || '', sex: p.sex || '', ...cycleForm(), age: p.age || '', restHR: p.restHR || '', maxHR: p.maxHR || '', bestKm: (p.best && p.best.km) || 10, bestTime: p.best ? fmtTime(p.best.time) : '', runsPerWeek: p.runsPerWeek || 4, strengthDays: p.strengthDays ?? 2, longDay: p.longDay || 'Sun', longRunKm: p.longRunKm || 10, ...pickedDays(p) },
     keys: { apiKey: (S.keys && S.keys.apiKey) || '', athleteId: (S.keys && S.keys.athleteId) || '' },
     mode: 'build', races: prevRaces(), upload: { start: mondayOf(addDays(todayYmd(), 7)) },
     result: null, msg: null, replacing: !!D().plan,
@@ -358,8 +358,14 @@ function renderOnboarding() {
       <div class="row2">${field('Age', num('age', p.age, 'min="12" max="90"'))}${field('Resting HR', num('restHR', p.restHR, 'min="30" max="100" placeholder="e.g. 50"'), 'From your watch')}</div>
       ${field('Max HR', num('maxHR', p.maxHR, 'min="120" max="230" placeholder="Leave blank to estimate"'), 'The highest you have seen in a hard race. Blank uses your age.')}
       <div class="row2">${field('Recent race or time trial', sel('bestKm', p.bestKm, DISTANCES.slice(0, 4).map(d => [d.km, d.label])))}${field('Time', `<input name="bestTime" value="${esc(p.bestTime)}" placeholder="e.g. 42:30" inputmode="numeric">`, 'mm:ss or h:mm:ss')}</div>
-      <div class="row2">${field('Runs a week', sel('runsPerWeek', p.runsPerWeek, [[3, '3'], [4, '4'], [5, '5'], [6, '6']]))}${field('Strength sessions', sel('strengthDays', p.strengthDays, [[0, 'None'], [1, '1 a week'], [2, '2 a week']]))}</div>
-      <div class="row2">${field('Long run day', sel('longDay', p.longDay, [['Sun', 'Sunday'], ['Sat', 'Saturday']]))}${field('Longest recent run (km)', num('longRunKm', p.longRunKm, 'min="3" max="40"'))}</div>
+      <fieldset class="daypick"><legend>Your week</legend>
+        <p class="note">Tick the days you can run and the days you go to the gym. 3 to 6 run days; both on one day is fine.</p>
+        <div class="weekgrid">${WEEK.map(d => `<div class="wd"><span class="mini">${d}</span>
+          <label class="tog run"><input type="checkbox" name="run_${d}" ${p.runDays.includes(d) ? 'checked' : ''}><span>Run</span></label>
+          <label class="tog gym"><input type="checkbox" name="gym_${d}" ${p.gymDays.includes(d) ? 'checked' : ''}><span>Gym</span></label></div>`).join('')}</div>
+      </fieldset>
+      <div class="row2">${field('Long run day', sel('longDay', p.longDay, WEEK.map(d => [d, d])), 'One of your run days')}${field('Longest recent run (km)', num('longRunKm', p.longRunKm, 'min="3" max="40"'))}</div>
+      <p class="note">Splits puts intervals and tempo as far from your long run and from each other as your days allow, and easy runs on the rest.</p>
       ${o.msg ? `<p class="err">${esc(o.msg)}</p>` : ''}
       <div class="actions">${o.replacing ? '<button type="button" class="btn" data-act="ob-cancel">Cancel</button>' : ''}<button class="btn primary">Next</button></div>
     </form>`;
@@ -429,6 +435,16 @@ function renderOnboarding() {
   root.innerHTML = `<div class="onboard"><div class="dots" aria-hidden="true">${dots}</div>${body}</div>`;
 }
 
+// The days from the profile, or a sensible default for profiles from before day picking
+function pickedDays(p) {
+  if (Array.isArray(p.runDays) && p.runDays.length) return { runDays: p.runDays, gymDays: p.gymDays || [] };
+  const n = p.runsPerWeek || 4, long = p.longDay || 'Sun';
+  const base = { 3: ['Tue', 'Thu'], 4: ['Tue', 'Thu', 'Sat'], 5: ['Mon', 'Tue', 'Thu', 'Sat'], 6: ['Mon', 'Tue', 'Wed', 'Thu', 'Sat'] }[Math.min(6, Math.max(3, n))];
+  const runDays = [...new Set([...base.filter(d => d !== long), long])];
+  if (long === 'Sat' && runDays.length < n) runDays.push('Sun');
+  const g = p.strengthDays ?? 2;
+  return { runDays, gymDays: g >= 2 ? ['Mon', 'Wed'] : g === 1 ? ['Wed'] : [] };
+}
 function formData(form) { return Object.fromEntries(new FormData(form).entries()); }
 
 async function onForm(form) {
@@ -440,9 +456,14 @@ async function onForm(form) {
     if (!best) { o.msg = 'Add your recent race time, like 42:30.'; return renderOnboarding(); }
     if (!restHR) { o.msg = 'Add your resting heart rate. Your watch shows it.'; return renderOnboarding(); }
     if (!mx && !age) { o.msg = 'Add your age or your max heart rate.'; return renderOnboarding(); }
+    const runDays = WEEK.filter(d => f['run_' + d]), gymDays = WEEK.filter(d => f['gym_' + d]);
+    o.profile.runDays = runDays; o.profile.gymDays = gymDays;
+    if (runDays.length < 3) { o.msg = 'Pick at least 3 run days.'; return renderOnboarding(); }
+    if (runDays.length > 6) { o.msg = 'Pick at most 6 run days: one day a week without running helps you recover.'; return renderOnboarding(); }
+    if (!runDays.includes(f.longDay)) { o.msg = `Your long run day (${f.longDay}) isn’t one of your run days. Tick it, or pick another long run day.`; return renderOnboarding(); }
     const max = mx || maxFromAge(age, f.sex);
     const prev = D().profile || {};
-    const profile = { name: f.name.trim(), sex: f.sex || '', age, restHR, maxHR: mx, best: { km: +f.bestKm, time: best }, runsPerWeek: +f.runsPerWeek, strengthDays: +f.strengthDays, longDay: f.longDay, longRunKm: +f.longRunKm || 8, easyCap: prev.easyCapSet ? prev.easyCap : easyCapFrom(restHR, max), easyCapSet: !!prev.easyCapSet };
+    const profile = { name: f.name.trim(), sex: f.sex || '', age, restHR, maxHR: mx, best: { km: +f.bestKm, time: best }, runDays, gymDays, runsPerWeek: runDays.length, strengthDays: gymDays.length, longDay: f.longDay, longRunKm: +f.longRunKm || 8, easyCap: prev.easyCapSet ? prev.easyCap : easyCapFrom(restHR, max), easyCapSet: !!prev.easyCapSet };
     S.store.save({ profile });
     if (f.sex === 'female') saveCycleData(cycleFromForm(f));
     if (o.only) { S.ob = null; render(); toast('Saved. Your current plan is unchanged; build a new one to use the new numbers.'); return; }
