@@ -1,5 +1,5 @@
 import { DAYS, ymd, addDays, dayIndex, mondayOf, daysBetween, todayYmd, fmtDay, pace, parsePace, parseTime, fmtTime, esc, easyCapFrom, maxFromAge, debounce } from './util.js';
-import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg, WEEK } from './plan.js';
+import { normalisePlan, readPlanFile, generatePlan, exportPlan, allSessions, DISTANCES, inferCheck, normLeg, WEEK, learnFromPlan, unplannedRaces, planEnd } from './plan.js';
 import { runChecks, needsLaps, readiness, sessionText, workoutFor, actLabel } from './checks.js';
 import { client, loadKeys, saveKeys, daysAgo } from './intervals.js';
 import { initFirebase, signIn, signOut, onUser } from './firebase.js';
@@ -1179,8 +1179,64 @@ function racesCard() {
     <span class="raceacts">${r.distanceKm && r.goal && r.date >= today ? `<button class="btn link small" data-act="pacing" data-i="${r.i}">Pacing</button>` : ''}<button class="icon" data-act="edit-race" data-i="${r.i}" aria-label="Edit race">⋯</button></span></li>`).join('');
   return `<section class="card races"><div class="row-between"><h3>Races</h3><button class="btn small" data-act="add-race">+ Add race</button></div>
     ${rows ? `<ul class="racelist">${rows}</ul>` : '<p class="muted">No races yet.</p>'}
+    ${nextBlockCard()}
     ${rs.some(r => r.date >= today) ? `<button class="btn link small" data-act="rebuild">Re-plan from next week around these races</button>` : ''}
   </section>`;
+}
+
+// ---------- building on from the plan to a later race ----------
+// The plan stays as it is; new weeks start the Monday after it ends, using the same run and gym days,
+// long runs that pick up from where the plan left off, and paces from current fitness.
+const runKmOf = s => { const m = /(\d+(?:\.\d+)?)\s?km/i.exec(s.title || ''); return m ? +m[1] : 16; };
+function nextBlock() {
+  const plan = D().plan, today = todayYmd();
+  const later = unplannedRaces(plan, today);
+  if (!later.length) return null;
+  const end = planEnd(plan, later[0].date) || today;
+  const learned = learnFromPlan(plan, end);
+  const v = S.fitness ? S.fitness.vdot : null;
+  const best = v ? { km: 10, time: predict(v, 10000) } : (D().profile || {}).best;
+  return { later, end, learned, best, fromFitness: !!v };
+}
+function extendPlan() {
+  const nb = nextBlock(); if (!nb) return;
+  const old = D().plan, today = todayYmd(), p = D().profile || {};
+  const { later, end, learned, best } = nb;
+  const after = addDays(end, 1) > today ? addDays(end, 1) : today;
+  // long runs restart a little below the plan's longest, as after a race block
+  const profile = { ...p, runDays: learned.runDays.length >= 3 ? learned.runDays : pickedDays(p).runDays, gymDays: learned.gymDays, longDay: learned.longDay, longRunKm: Math.max(8, Math.round((learned.longRunKm || p.longRunKm || 10) * 0.75)), best };
+  const races = (old.races || []).filter(r => r.date >= later[0].date).map(r => ({ name: r.name, km: r.distanceKm || 0, date: r.date, time: r.goal || '', priority: r.priority === 'B' ? 'B' : 'A' }));
+  const r = generatePlan(profile, { races }, addDays(after, -1));
+  if (!r.plan) return toast((r.errors || ['Couldn’t build the next block.']).join(' '));
+  const ns = r.plan.start;
+  const lastRace = (old.races || []).filter(x => x.date <= end).sort((a, b) => a.date < b.date ? 1 : -1)[0];
+  // easy days after a long race: a week after a half or 30 km, two after a marathon or ultra
+  const recoverDays = !lastRace ? 0 : lastRace.distanceKm >= 42 ? 14 : lastRace.distanceKm >= 21 ? 7 : 0;
+  const recover = recoverDays && daysBetween(lastRace.date, ns) <= 10;
+  const recUntil = recover ? addDays(lastRace.date, recoverDays + 1) : ns;
+  const offset = Math.floor(daysBetween(old.start, ns) / 7);
+  const fresh = r.plan.weeks.map(w => ({ n: w.n + offset, phase: w.phase, focus: recover && addDays(ns, (w.n - 1) * 7) < recUntil ? `Recovery after ${lastRace.name}: easy running only.` : w.focus, sessions: w.sessions.map(({ id, ...x }) => {
+    if (recover && x.date < recUntil && x.check && ['reps', 'tempo', 'prog'].includes(x.check.type)) return { ...x, title: 'Recovery run 40 min easy', check: { type: 'easy' }, details: `Easy running after ${lastRace.name}.` };
+    if (recover && x.date < recUntil && x.check && x.check.type === 'long') return { ...x, title: x.date < addDays(lastRace.date, 8) ? 'Easy run 60 min' : `Long easy run ${Math.max(10, Math.round(runKmOf(x) * 0.6))} km`, check: { type: x.date < addDays(lastRace.date, 8) ? 'easy' : 'long' }, details: `Building back after ${lastRace.name}.` };
+    if (recover && x.date < addDays(lastRace.date, 8) && x.kind === 'strength') return { ...x, title: x.title.replace(/· [^·]*sets$/, '· 2 easy sets') };
+    return x;
+  }) }));
+  const keep = old.weeks.map(w => ({ ...w, sessions: w.sessions.filter(s => s.date < ns) })).filter(w => w.sessions.length);
+  const res = normalisePlan({ ...old, weeks: [...keep, ...fresh], races: old.races }, { source: old.source || 'uploaded' });
+  if (!res.plan) return toast((res.errors || []).join(' '));
+  const keepIds = new Set(allSessions(res.plan).map(s => s.id));
+  const gone = allSessions(old).filter(s => !keepIds.has(s.id) || s.date >= ns).map(s => s.id);
+  S.store.save({ plan: res.plan });
+  syncWatchSoon(); forgetProgress(gone); render();
+  toast(`Built ${r.plan.weeks.length} weeks from ${fmtDay(ns, { day: 'numeric', month: 'short' })} to ${later[later.length - 1].name}.${r.warnings && r.warnings.length ? ' ' + r.warnings[0] : ''}`);
+}
+function nextBlockCard() {
+  const nb = nextBlock(); if (!nb) return '';
+  const { later, end, learned, best, fromFitness } = nb;
+  const names = later.map(r => esc(r.name)).join(', ');
+  return `<div class="nextblock"><p><b>${names}</b> ${later.length > 1 ? 'are' : 'is'} after your plan ends (${fmtDay(end, { day: 'numeric', month: 'short' })}).</p>
+    <p class="muted">Splits can build the weeks up to ${later.length > 1 ? 'them' : 'it'} from your plan: runs on ${learned.runDays.join(', ') || 'your usual days'}${learned.gymDays.length ? `, gym on ${learned.gymDays.join(', ')}` : ''}, long runs on ${learned.longDay}${learned.longRunKm ? ` picking up from your ${learned.longRunKm} km` : ''}, and paces from ${fromFitness ? 'your current fitness' : `your ${best ? fmtTime(best.time) + ' ' + (best.km || 10) + ' km' : 'profile'}`}. Your current plan stays as it is.</p>
+    <button class="btn small primary" data-act="extend-plan">Build the next block</button></div>`;
 }
 
 function openRace(i) {
@@ -1386,6 +1442,7 @@ document.addEventListener('click', async e => {
     case 'timeoff': openTimeOff(); break;
     case 'pacing': openPacing(+b.dataset.i); break;
     case 'fit-apply': applyFitness(); break;
+    case 'extend-plan': extendPlan(); break;
     case 'fit-ignore': case 'fit-unignore': {
       const f = D().prog.fitness || {}, ig = new Set(f.ignore || []);
       if (b.dataset.act === 'fit-ignore') ig.add(b.dataset.id); else ig.clear();

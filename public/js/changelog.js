@@ -2,6 +2,7 @@
 export const CHANGES = [
   { version: '1.8', date: '2026-12-19', items: [
     'Pick your week first: when you build a plan, tick the days you can run and the days you go to the gym. Your long run goes on the day you choose, intervals and tempo go as far from it and from each other as your days allow, and easy runs fill the rest.',
+    'Build on from an uploaded plan: add a race after your plan ends and Splits offers to build the weeks up to it, using your plan’s run and gym days, long runs and your current fitness. Your plan stays as it is.',
   ] },
   { version: '1.7', date: '2026-12-18', items: [
     'Current fitness: Splits looks through your last 16 weeks for races, time trials, parkruns and your fastest 3, 5, 10 km and half inside other runs, and turns the best into a fitness score with predicted times. See it in Progress, with how you’re tracking against each race goal.',

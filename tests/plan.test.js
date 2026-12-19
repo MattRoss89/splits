@@ -195,3 +195,26 @@ test('generated plan uses the picked run and gym days', () => {
   assert.deepEqual([...new Set(wk.filter(s => s.kind === 'strength').map(dayOf))].sort(), ['Sun', 'Thu', 'Tue']);
   assert.equal(dayOf(wk.find(s => s.check && s.check.type === 'long')), 'Sat');
 });
+
+import { learnFromPlan, unplannedRaces, planEnd } from '../public/js/plan.js';
+test('learning a runner’s week from an uploaded plan', () => {
+  const weeks = [];
+  for (let n = 1; n <= 10; n++) {
+    const mon = new Date(Date.UTC(2027, 0, 4 + (n - 1) * 7)), d = k => new Date(mon.getTime() + k * 864e5).toISOString().slice(0, 10);
+    weeks.push({ n, sessions: [
+      { id: `w${n}-mon`, date: d(0), kind: 'strength', title: 'Strength A' },
+      { id: `w${n}-tue`, date: d(1), kind: 'run', title: '6 × 800 m', check: { type: 'reps', n: 6, dist: 800, pace: 230 } },
+      { id: `w${n}-wed`, date: d(2), kind: 'strength', title: 'Strength B' },
+      { id: `w${n}-thu`, date: d(3), kind: 'run', title: 'Tempo', check: { type: 'tempo', min: 20, pace: 270 } },
+      { id: `w${n}-sat`, date: d(5), kind: 'run', title: 'Easy 40 min', check: { type: 'easy' } },
+      { id: `w${n}-sun`, date: d(6), kind: 'run', title: `Long run ${14 + n} km`, check: { type: 'long' } },
+    ] });
+  }
+  const plan = { start: '2027-01-04', weeks, races: [{ name: 'Later 10K', date: '2027-06-20', distanceKm: 10 }] };
+  const end = planEnd(plan, '2027-06-20');
+  assert.equal(end, '2027-03-14');
+  const l = learnFromPlan(plan, end);
+  assert.deepEqual(l.runDays, ['Tue', 'Thu', 'Sat', 'Sun']); assert.deepEqual(l.gymDays, ['Mon', 'Wed']);
+  assert.equal(l.longDay, 'Sun'); assert.equal(l.longRunKm, 22);
+  assert.equal(unplannedRaces(plan, '2027-03-01').length, 1);
+});

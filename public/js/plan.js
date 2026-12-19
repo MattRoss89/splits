@@ -510,3 +510,35 @@ export function generatePlan(profile, input, today = todayYmd()) {
 }
 
 export const allSessions = plan => plan ? plan.weeks.flatMap(w => w.sessions.map(s => ({ ...s, wk: w.n }))) : [];
+
+// ---------- building on from a plan ----------
+const runKm = s => { const c = s.check || {}; if (c.km) return +c.km; const m = /(\d+(?:\.\d+)?)\s?km/i.exec(s.title || ''); return m ? +m[1] : 0; };
+const dow = date => WEEK[(new Date(date + 'T12:00').getDay() + 6) % 7];
+
+// Future races the plan doesn't train for: no ordinary sessions in the two weeks before them.
+export function unplannedRaces(plan, today) {
+  const ss = allSessions(plan);
+  return (plan.races || []).filter(r => r.date >= today && !ss.some(s => s.kind !== 'race' && s.date < addDaysYmd(r.date, -1) && s.date >= addDaysYmd(r.date, -14)));
+}
+// The last day of real training before a date
+export function planEnd(plan, before) {
+  const ds = allSessions(plan).filter(s => !before || s.date < addDaysYmd(before, -14)).map(s => s.date).sort();
+  return ds[ds.length - 1] || null;
+}
+// What a plan says about the runner's week: run and gym days, long-run day and length.
+// Looks at up to 8 weeks before the plan's last two (taper) weeks.
+export function learnFromPlan(plan, end) {
+  const ss = allSessions(plan).filter(s => s.date <= end);
+  const weeks = [...new Set(ss.map(s => s.wk))].sort((a, b) => a - b);
+  const use = new Set(weeks.slice(Math.max(0, weeks.length - 10), Math.max(1, weeks.length - 2)));
+  const pick = ss.filter(s => use.has(s.wk)), nW = Math.max(1, use.size);
+  const share = (test) => WEEK.filter(d => new Set(pick.filter(s => test(s) && dow(s.date) === d).map(s => s.wk)).size / nW >= 0.5);
+  const runDays = share(s => s.kind === 'run' || s.kind === 'race');
+  const gymDays = share(s => s.kind === 'strength' || s.kind === 'hybrid');
+  const longs = pick.filter(s => s.check && ['long', 'prog'].includes(s.check.type));
+  const count = {}; for (const s of longs) count[dow(s.date)] = (count[dow(s.date)] || 0) + 1;
+  const longDay = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Sun';
+  const longRunKm = Math.max(0, ...longs.map(runKm));
+  return { runDays: runDays.includes(longDay) ? runDays : [...runDays, longDay].sort((a, b) => WEEK.indexOf(a) - WEEK.indexOf(b)), gymDays, longDay, longRunKm };
+}
+function addDaysYmd(date, n) { const d = new Date(date + 'T12:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }

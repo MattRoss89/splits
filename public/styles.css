@@ -288,3 +288,5 @@ dialog.wide{max-width:560px}
 .tog.run input:checked+span{background:var(--track);border-color:var(--track);color:#fff}
 .tog.gym input:checked+span{background:var(--lane);border-color:var(--lane);color:var(--paper)}
 .tog input:focus-visible+span{outline:2px solid var(--track);outline-offset:1px}
+.nextblock{border:1px dashed var(--track);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--track-soft)}
+.nextblock p{margin:4px 0}
