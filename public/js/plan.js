@@ -235,12 +235,59 @@ export function normPaceCell(v) {
   if ((m = /^(\d{1,2}):(\d\d):00(\s?[ap]m)?$/i.exec(t)) && +m[1] <= 15) return `${+m[1]}:${m[2]}`;
   return t;
 }
+const isDayName = h => { const t = String(h || '').trim().toLowerCase(); return t.length >= 3 && DAYS.some(d => t.startsWith(d.toLowerCase()) && /^[a-z]+\.?$/.test(t)); };
+const KNOWN = new Set(['title', 'name', 'date', 'day', 'week', 'kind', 'details', 'check']);
+const keyOf = h => { const k = String(h || '').trim().toLowerCase().replace(/\s+/g, '_'); return HEAD_ALIASES[k] || k; };
+
+// A coach's week grid: one row per week, a column per day (Week | Mon | Tue | … | Sun)
+function gridFromRows(rows, hi, name) {
+  const head = rows[hi], dayCols = head.map((h, i) => isDayName(h) ? [i, normDay(h)] : null).filter(Boolean);
+  const weekCol = head.findIndex(h => /week|^wk|w\/c|starting|^date/i.test(String(h).trim()));
+  const body = rows.slice(hi + 1);
+  const order = body.some(r => { const m = /(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}/.exec(r[weekCol] || ''); return m && +m[2] > 12; }) ? 'mdy' : 'dmy';
+  const weeks = [];
+  body.forEach((r, ri) => {
+    const wcell = weekCol >= 0 ? String(r[weekCol] || '').trim() : '';
+    const dm = /(\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-\s][a-z]{3}[a-z]*[-\s,]+\d{2,4})/i.exec(wcell);
+    const monday = dm ? normDate(dm[1], order) : null;
+    const n = monday ? null : (+(/\d+/.exec(wcell) || [])[0] || ri + 1);
+    const sessions = [];
+    for (const [ci, day] of dayCols) {
+      const cell = String(r[ci] || '').trim();
+      if (!cell) continue;
+      const lines = cell.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const title = lines[0], details = lines.slice(1).join(' ');
+      const t = cell.toLowerCase();
+      const kind = /^(rest|off|rest day)\b/.test(t) ? 'rest' : /\brace\b/.test(t) && !/race pace/.test(t) ? 'race' : /hyrox|crossfit|wod\b/.test(t) ? 'hybrid' : /gym|strength|weights|kettlebell|lift|core\b/.test(t) && !/\d+\s?(km|m\b)|run/.test(t) ? 'strength' : 'run';
+      const sess = { kind, title, details };
+      if (monday && /^\d{4}-\d{2}-\d{2}$/.test(monday)) { const d = new Date(monday + 'T12:00'); d.setDate(d.getDate() + DAYS.indexOf(day)); sess.date = d.toISOString().slice(0, 10); }
+      else sess.day = day;
+      sessions.push(sess);
+    }
+    if (sessions.length) weeks.push({ n: n || undefined, phase: '', focus: '', sessions });
+  });
+  if (!weeks.length) return { raw: null, errors: ['Found the day columns, but no sessions under them.'] };
+  return { raw: { name: name || 'Uploaded plan', weeks }, errors: [] };
+}
+
 export function planFromCSV(text, name) {
-  const rows = parseCSV(text.replace(/^﻿/, ''));
-  if (rows.length < 2) return { raw: null, errors: ['The CSV needs a header row and at least one session.'] };
-  const head = rows[0].map(h => { const k = h.trim().toLowerCase().replace(/\s+/g, '_'); return HEAD_ALIASES[k] || k; });
+  const all = parseCSV(text.replace(/^﻿/, ''));
+  if (all.length < 2) return { raw: null, errors: ['The CSV needs a header row and at least one session.'] };
+  // the header may sit below a title row or two
+  let hi = all.slice(0, 12).findIndex(r => r.filter(isDayName).length >= 5);
+  if (hi >= 0) return gridFromRows(all, hi, name);
+  hi = all.slice(0, 12).findIndex(r => r.map(keyOf).filter(k => KNOWN.has(k)).length >= 2);
+  if (hi < 0) hi = 0;
+  const rows = all.slice(hi);
+  const head = rows[0].map(keyOf);
+  // no title column: use the column with the most text in it
+  if (!head.includes('title') && !head.includes('name')) {
+    let best = -1, bestLen = 0;
+    head.forEach((h, i) => { if (KNOWN.has(h) || ['pace', 'reps', 'minutes', 'distance_m', 'seconds', 'blocks', 'rest', 'phase', 'focus'].includes(h)) return; const len = rows.slice(1).reduce((x, r) => x + String(r[i] || '').trim().length, 0); if (len > bestLen) { bestLen = len; best = i; } });
+    if (best >= 0) head[best] = 'title';
+  }
   const col = k => head.indexOf(k);
-  if (col('title') < 0 && col('name') < 0) return { raw: null, errors: ['The CSV needs a "title" column.'] };
+  if (col('title') < 0 && col('name') < 0) return { raw: null, errors: ['Couldn’t find the session descriptions. Name that column “title” (or Session or Workout).'] };
   if (col('day') < 0 && col('date') < 0) return { raw: null, errors: ['The CSV needs a "day" (with "week") or "date" column.'] };
   const get = (r, k) => { const i = col(k); return i < 0 ? '' : String(r[i] ?? '').trim(); };
   // day-first (17/01/2027) unless a date only makes sense month-first (01/17/2027)

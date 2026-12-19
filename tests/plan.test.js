@@ -244,3 +244,20 @@ test('date and pace cells', () => {
   assert.equal(normPaceCell('4:05:00 AM'), '4:05'); assert.equal(normPaceCell('0:04:05'), '4:05'); assert.equal(normPaceCell('4:05'), '4:05');
   assert.equal(csvDelimiter('a\tb\tc'), '\t'); assert.equal(csvDelimiter('a,b;c,d'), ',');
 });
+
+test('a coach’s week grid with a title row above it', () => {
+  const csv = 'Bay to Bay plan,,,,,,,\nWeek,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday\n"14/12/2026",Gym,"6 x 800m @ 3:50/km\n90s jog",Rest,Tempo 20 min at 4:20/km,,Parkrun,Long run 18 km easy\n"21/12/2026",Strength,8 x 400m at 3:40/km,Easy 40 min,,Rest,,"Bay to Bay race"\n';
+  const { raw, errors } = fromCSV(csv, 'Grid');
+  assert.deepEqual(errors, []);
+  const ss = raw.weeks.flatMap(w => w.sessions);
+  assert.equal(ss[0].date, '2026-12-14'); assert.equal(ss[0].kind, 'strength');
+  assert.equal(ss[1].date, '2026-12-15'); assert.equal(ss[1].title, '6 x 800m @ 3:50/km'); assert.equal(ss[1].details, '90s jog');
+  assert.equal(ss.find(s => s.title === 'Rest').kind, 'rest');
+  assert.equal(ss[ss.length - 1].date, '2026-12-27'); assert.equal(ss[ss.length - 1].kind, 'race');
+  const n = normalisePlan(raw);
+  assert.ok(n.plan, (n.errors || []).join(' '));
+});
+test('list without a title column uses the text column', () => {
+  const { raw } = fromCSV('Date,Plan,Pace\n2027-01-05,6 × 800 m,3:50\n2027-01-07,Easy 40 min,\n', 'X');
+  assert.equal(raw.weeks[0].sessions[0].title, '6 × 800 m');
+});
