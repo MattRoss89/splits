@@ -3,6 +3,7 @@ export const CHANGES = [
   { version: '1.9', date: '2026-12-19', items: [
     'Upload plans saved from Excel as CSV: semicolon or tab separators, Excel date formats, paces Excel turned into times, and your own column names (Session, Workout, Type, Notes) all work.',
     'Coach-style week grids work too: a row per week and a column per day (Week | Monday | … | Sunday), even with a title row above. Sheets without a “title” column use the column with the session text.',
+    'Several activities in one cell (bullets like •, - or *, numbered lines, or AM:/PM:) become separate sessions on that day.',
   ] },
   { version: '1.8', date: '2026-12-19', items: [
     'Pick your week first: when you build a plan, tick the days you can run and the days you go to the gym. Your long run goes on the day you choose, intervals and tempo go as far from it and from each other as your days allow, and easy runs fill the rest.',

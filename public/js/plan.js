@@ -239,6 +239,27 @@ const isDayName = h => { const t = String(h || '').trim().toLowerCase(); return 
 const KNOWN = new Set(['title', 'name', 'date', 'day', 'week', 'kind', 'details', 'check']);
 const keyOf = h => { const k = String(h || '').trim().toLowerCase().replace(/\s+/g, '_'); return HEAD_ALIASES[k] || k; };
 
+// One cell can hold several activities as bullets (•, -, *, 1.) or AM:/PM: lines.
+// Each bullet becomes a session; plain lines under a bullet are its notes.
+const BULLET = /^\s*(?:[•·▪◦‣●○■□\-–—*+]|\d{1,2}[.)]|(?:am|pm|morning|evening|afternoon)\s*[:\-–])\s*/i;
+export function splitActivities(cell) {
+  let text = String(cell || '').replace(/\r/g, '').trim();
+  if (!text) return [];
+  // bullets run together on one line: "• Easy 40 min • Strength A"
+  if (!text.includes('\n') && (text.match(/[•·▪◦●]/g) || []).length >= 2) text = text.replace(/\s*([•·▪◦●])\s*/g, '\n$1 ').trim();
+  const lines = text.split('\n').map(x => x.trim()).filter(Boolean);
+  const isB = l => BULLET.test(l) && !/^\d{1,2}[.)]\d/.test(l);
+  if (lines.filter(isB).length < 2 && !(lines.length > 1 && lines.every(isB))) return [{ title: lines[0].replace(BULLET, '').trim() || lines[0], details: lines.slice(1).join(' ') }];
+  const out = [];
+  for (const l of lines) {
+    if (isB(l)) { const when = /^(am|pm|morning|evening|afternoon)/i.exec(l); out.push({ title: l.replace(BULLET, '').trim(), details: when ? when[1].toUpperCase() : '' }); }
+    else if (out.length) out[out.length - 1].details = [out[out.length - 1].details, l].filter(Boolean).join(' ');
+    else out.push({ title: l, details: '' });
+  }
+  return out.filter(x => x.title);
+}
+export const kindFromText = text => { const t = String(text).toLowerCase(); return /^(rest|off|rest day)\b/.test(t) ? 'rest' : /\brace\b/.test(t) && !/race pace/.test(t) ? 'race' : /hyrox|crossfit|wod\b/.test(t) ? 'hybrid' : /gym|strength|weights|kettlebell|lift|core\b|mobility|yoga|pilates/.test(t) && !/\d+\s?(km|m\b)|\brun/.test(t) ? 'strength' : 'run'; };
+
 // A coach's week grid: one row per week, a column per day (Week | Mon | Tue | … | Sun)
 function gridFromRows(rows, hi, name) {
   const head = rows[hi], dayCols = head.map((h, i) => isDayName(h) ? [i, normDay(h)] : null).filter(Boolean);
@@ -255,14 +276,12 @@ function gridFromRows(rows, hi, name) {
     for (const [ci, day] of dayCols) {
       const cell = String(r[ci] || '').trim();
       if (!cell) continue;
-      const lines = cell.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-      const title = lines[0], details = lines.slice(1).join(' ');
-      const t = cell.toLowerCase();
-      const kind = /^(rest|off|rest day)\b/.test(t) ? 'rest' : /\brace\b/.test(t) && !/race pace/.test(t) ? 'race' : /hyrox|crossfit|wod\b/.test(t) ? 'hybrid' : /gym|strength|weights|kettlebell|lift|core\b/.test(t) && !/\d+\s?(km|m\b)|run/.test(t) ? 'strength' : 'run';
-      const sess = { kind, title, details };
-      if (monday && /^\d{4}-\d{2}-\d{2}$/.test(monday)) { const d = new Date(monday + 'T12:00'); d.setDate(d.getDate() + DAYS.indexOf(day)); sess.date = d.toISOString().slice(0, 10); }
-      else sess.day = day;
-      sessions.push(sess);
+      for (const act of splitActivities(cell)) {
+        const sess = { kind: kindFromText(act.title + ' ' + act.details), title: act.title, details: act.details };
+        if (monday && /^\d{4}-\d{2}-\d{2}$/.test(monday)) { const d = new Date(monday + 'T12:00'); d.setDate(d.getDate() + DAYS.indexOf(day)); sess.date = d.toISOString().slice(0, 10); }
+        else sess.day = day;
+        sessions.push(sess);
+      }
     }
     if (sessions.length) weeks.push({ n: n || undefined, phase: '', focus: '', sessions });
   });
@@ -297,6 +316,12 @@ export function planFromCSV(text, name) {
     if (!(get(r, 'title') || get(r, 'name'))) return;
     const week = +String(get(r, 'week')).replace(/\D/g, '') || 0;
     const kind = get(r, 'kind').toLowerCase();
+    const acts = splitActivities(get(r, 'title') || get(r, 'name'));
+    if (acts.length > 1) {
+      if (!weeks.has(week)) weeks.set(week, { n: week || undefined, phase: '', focus: '', sessions: [] });
+      for (const act of acts) weeks.get(week).sessions.push({ day: get(r, 'day'), date: normDate(get(r, 'date'), order) || undefined, kind: kindFromText(act.title), title: act.title, details: [act.details, get(r, 'details')].filter(Boolean).join(' ') });
+      return;
+    }
     const s = { day: get(r, 'day'), date: normDate(get(r, 'date'), order) || undefined, kind: kind || 'run', title: get(r, 'title') || get(r, 'name'), details: get(r, 'details') };
     const ct = get(r, 'check').toLowerCase();
     if (ct) s.check = { type: ct, n: get(r, 'reps'), dist: get(r, 'distance_m'), sec: get(r, 'seconds'), pace: normPaceCell(get(r, 'pace')), min: get(r, 'minutes'), blocks: get(r, 'blocks'), rest: get(r, 'rest') || undefined };

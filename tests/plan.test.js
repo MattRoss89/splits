@@ -261,3 +261,17 @@ test('list without a title column uses the text column', () => {
   const { raw } = fromCSV('Date,Plan,Pace\n2027-01-05,6 × 800 m,3:50\n2027-01-07,Easy 40 min,\n', 'X');
   assert.equal(raw.weeks[0].sessions[0].title, '6 × 800 m');
 });
+
+import { splitActivities } from '../public/js/plan.js';
+test('several activities in one cell', () => {
+  assert.deepEqual(splitActivities('• Easy 40 min\n• Strength A\n  3 sets').map(a => [a.title, a.details]), [['Easy 40 min', ''], ['Strength A', '3 sets']]);
+  assert.equal(splitActivities('- 6 x 800m @ 3:50\n- Core 15 min').length, 2);
+  assert.equal(splitActivities('AM: Easy 8 km\nPM: Gym').length, 2);
+  assert.equal(splitActivities('• Easy 40 min • Gym').length, 2);
+  assert.deepEqual(splitActivities('6 x 800m @ 3:50/km\n90s jog').map(a => a.title), ['6 x 800m @ 3:50/km']);
+  assert.deepEqual(splitActivities('- 5 km easy').map(a => a.title), ['5 km easy']);
+  const csv = 'Week,Mon,Tue,Wed,Thu,Fri,Sat,Sun\n1,"• Easy 40 min\n• Gym: Strength A",Rest,,,,,"Long run 16 km"\n';
+  const ss = fromCSV(csv, 'B').raw.weeks[0].sessions;
+  assert.deepEqual(ss.map(s => [s.day, s.kind, s.title]), [['Mon', 'run', 'Easy 40 min'], ['Mon', 'strength', 'Gym: Strength A'], ['Tue', 'rest', 'Rest'], ['Sun', 'run', 'Long run 16 km']]);
+  assert.ok(normalisePlan(fromCSV(csv, 'B').raw, { start: '2027-01-04' }).plan);
+});
